@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.venv-build/
+.env*
+*.log
+logs/
+.chrome-profile/
+hypercinema/
+hypercinema_ready/*
+!hypercinema_ready/README.txt
+build/
+dist/
+recordings/

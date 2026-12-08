@@ -1,0 +1,246 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>NeuroTone data</title>
+<style>
+  :root { --bg:#0b0b0e; --panel:#14141a; --line:#24242e; --text:#e8e6ef; --dim:#8a8898; --acc:#ff5fb0; --acc2:#6ee7d8; --warn:#ffb347; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.35 "Segoe UI",system-ui,sans-serif; }
+  header { position:sticky; top:0; z-index:5; display:flex; gap:14px; align-items:center; padding:10px 16px; background:#0b0b0ee8; backdrop-filter:blur(6px); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  h1 { font-size:15px; margin:0; letter-spacing:.08em; text-transform:uppercase; }
+  .pill { padding:2px 10px; border-radius:99px; border:1px solid var(--line); color:var(--dim); font-size:12px; }
+  .pill.ok { color:var(--acc2); border-color:var(--acc2); } .pill.bad { color:var(--warn); border-color:var(--warn); }
+  input[type=search] { background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:5px 10px; width:200px; }
+  button { background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:5px 12px; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  main { padding:14px 16px 40px; display:grid; gap:16px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px 12px; }
+  section h2 { margin:0 0 8px; font-size:12px; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); display:flex; justify-content:space-between; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:6px 14px; }
+  .row { display:grid; grid-template-columns:130px 1fr 64px; gap:8px; align-items:center; padding:3px 0; border-bottom:1px solid #1b1b24; }
+  .row .k { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); }
+  .row .v { text-align:right; font-variant-numeric:tabular-nums; color:var(--acc2); }
+  .row.over .k::after { content:" ●"; color:var(--warn); } .row.over .v { color:var(--warn); }
+  .row.stale { opacity:.35; }
+  .row canvas { width:100%; height:26px; display:block; }
+  .scopes { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr)); gap:10px; }
+  .scope { position:relative; } .scope span { position:absolute; left:6px; top:3px; font-size:11px; color:var(--dim); }
+  .scope canvas { width:100%; height:110px; background:#0e0e13; border-radius:6px; display:block; }
+  .empty { color:var(--dim); padding:6px 0; }
+  .inst { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; align-items:end; }
+  .inst .cell { text-align:center; } .inst canvas { width:100%; height:auto; display:block; }
+  .inst .lab { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin-bottom:2px; }
+  .inst .big { font-size:30px; font-weight:600; color:var(--acc2); line-height:1.1; }
+  #piano { width:100%; height:130px; margin-top:12px; background:#0e0e13; border-radius:6px; display:block; }
+</style>
+<header>
+  <h1>NeuroTone data</h1>
+  <span class="pill" id="ws">connecting…</span>
+  <span class="pill" id="mode">–</span>
+  <span class="pill" id="rate">– msg/s</span>
+  <span class="pill" id="count">0 signals</span>
+  <input type="search" id="q" placeholder="filter signals…">
+  <button id="pause">Pause</button>
+  <button id="rec">Record CSV</button>
+  <span class="pill" id="recinfo" hidden></span>
+</header>
+<main>
+  <section><h2>Instrument <span id="instinfo">Arduino knobs · head · keyboard</span></h2>
+    <div class="inst">
+      <div class="cell"><div class="lab">Knob 1 · key</div><canvas id="k1" width="200" height="140"></canvas><div class="big" id="k1v">–</div></div>
+      <div class="cell"><div class="lab">Knob 2 · register</div><canvas id="k2" width="200" height="140"></canvas><div class="big" id="k2v">–</div></div>
+      <div class="cell"><div class="lab">Arduino button</div><canvas id="btn" width="200" height="140"></canvas><div class="big" id="btnv">–</div></div>
+      <div class="cell"><div class="lab">Board motion · twist bend</div><canvas id="mot" width="200" height="140"></canvas><div class="big" id="motv">–</div></div>
+      <div class="cell"><div class="lab">Head · nod = volume · tilt = pan</div><canvas id="head" width="200" height="140"></canvas><div class="big" id="headv">–</div></div>
+    </div>
+    <canvas id="piano" width="1500" height="130"></canvas>
+  </section>
+  <section><h2>Connection</h2><div class="grid" id="g_c"></div></section>
+  <section><h2>Raw signals <span>last ~4 s</span></h2>
+    <div class="scopes" id="scopes"></div></section>
+  <section><h2>Brain / body features <span>neuro (keyboard overrides marked ●)</span></h2><div class="grid" id="g_n"></div></section>
+  <section><h2>Muse motion &amp; other <span>muse</span></h2><div class="grid" id="g_m"></div></section>
+  <section><h2>Video / synth <span>video</span></h2><div class="grid" id="g_v"></div></section>
+</main>
+<script>
+const HIST = 150, SCOPE_N = 1024;
+const stores = { n:{}, m:{}, v:{}, c:{} };         // key -> {hist:[], min, max, last, t, over}
+const raw = { TP9:[], AF7:[], AF8:[], TP10:[], PPG:[] };
+const colors = { TP9:"#ff5fb0", AF7:"#6ee7d8", AF8:"#ffd166", TP10:"#a78bfa", PPG:"#ff6b6b" };
+let paused = false, msgs = 0, last = {}, q = "", rec = null;
+
+const $ = id => document.getElementById(id);
+$("q").oninput = e => { q = e.target.value.toLowerCase(); };
+$("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
+$("rec").onclick = () => {
+  if (!rec) { rec = { rows:[], t0:performance.now() }; $("rec").textContent = "Stop & save"; $("recinfo").hidden = false; }
+  else {
+    const keys = [...new Set(rec.rows.flatMap(r => Object.keys(r).filter(k => k !== "t")))].sort();
+    const csv = ["t," + keys.join(","), ...rec.rows.map(r => [r.t, ...keys.map(k => r[k] ?? "")].join(","))].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv"}));
+    a.download = "neurotone_" + new Date().toISOString().replace(/[:.]/g, "-") + ".csv"; a.click();
+    rec = null; $("rec").textContent = "Record CSV"; $("recinfo").hidden = true;
+  }
+};
+
+function connect() {
+  const ws = new WebSocket("ws://" + (location.hostname || "localhost") + ":8781");
+  ws.onopen = () => { $("ws").textContent = "live"; $("ws").className = "pill ok"; };
+  ws.onclose = () => { $("ws").textContent = "disconnected – retrying"; $("ws").className = "pill bad"; setTimeout(connect, 1000); };
+  ws.onmessage = e => {
+    msgs++;
+    if (paused) return;
+    const d = JSON.parse(e.data), now = performance.now(), over = d.o || {};
+    if (d.midi) {
+      midi.held = d.midi.held || {}; midi.connected = d.midi.connected;
+      for (const [n, vel, src] of d.midi.on || []) glow[n] = { t: now, vel, src };
+    }
+    for (const grp of ["n", "m", "v", "c"])
+      for (const [k, v] of Object.entries(d[grp] || {})) {
+        if (typeof v !== "number") continue;
+        const s = stores[grp][k] ??= { hist:[], min:Infinity, max:-Infinity, last:0, t:0, over:false };
+        s.last = v; s.t = now; s.over = grp === "n" && k in over;
+        s.min = Math.min(s.min, v); s.max = Math.max(s.max, v);
+        s.hist.push(v); if (s.hist.length > HIST) s.hist.shift();
+      }
+    for (const ch of ["TP9","AF7","AF8","TP10"]) pushRaw(ch, d.raw && d.raw[ch]);
+    pushRaw("PPG", d.ppg);
+    if (rec) {
+      const r = { t:((now - rec.t0)/1000).toFixed(3) };
+      for (const grp of ["n","m","v"]) for (const [k, s] of Object.entries(stores[grp])) r[grp + "/" + k] = s.last;
+      rec.rows.push(r); $("recinfo").textContent = "● rec " + rec.rows.length + " rows";
+    }
+  };
+}
+function pushRaw(ch, arr) { if (!arr) return; const a = raw[ch]; a.push(...arr); if (a.length > SCOPE_N) a.splice(0, a.length - SCOPE_N); }
+
+// ---- DOM: rows are created once per signal and updated in place
+const rowEls = {};
+function rowFor(grp, k) {
+  const id = grp + "/" + k;
+  if (rowEls[id]) return rowEls[id];
+  const el = document.createElement("div"); el.className = "row";
+  el.innerHTML = '<div class="k" title="' + id + '">' + k + '</div><canvas></canvas><div class="v"></div>';
+  $("g_" + grp).appendChild(el);
+  const r = { el, cv: el.querySelector("canvas"), v: el.querySelector(".v"), id };
+  r.cv.width = 360; r.cv.height = 52;
+  return rowEls[id] = r;
+}
+function fmt(v) { const a = Math.abs(v); return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toFixed(3); }
+function spark(cv, s, color) {
+  const g = cv.getContext("2d"), W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  const lo = s.min, hi = s.max, span = (hi - lo) || 1, h = s.hist;
+  g.strokeStyle = "#2a2a36"; g.beginPath(); g.moveTo(0, H - .5); g.lineTo(W, H - .5); g.stroke();
+  g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
+  h.forEach((v, i) => { const x = i / (HIST - 1) * W, y = H - 3 - (v - lo) / span * (H - 6); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
+  const y = H - 3 - (s.last - lo) / span * (H - 6);
+  g.fillStyle = color; g.beginPath(); g.arc((h.length - 1) / (HIST - 1) * W, y, 3, 0, 7); g.fill();
+}
+
+// ---- scopes
+const scopeEls = {};
+for (const ch of Object.keys(raw)) {
+  const w = document.createElement("div"); w.className = "scope";
+  w.innerHTML = "<span>" + ch + (ch === "PPG" ? " (pulse)" : " EEG") + "</span><canvas width=760 height=220></canvas>";
+  $("scopes").appendChild(w); scopeEls[ch] = w.querySelector("canvas");
+}
+function drawScope(ch) {
+  const cv = scopeEls[ch], g = cv.getContext("2d"), W = cv.width, H = cv.height, a = raw[ch];
+  g.clearRect(0, 0, W, H);
+  if (a.length < 2) { g.fillStyle = "#8a8898"; g.font = "20px sans-serif"; g.fillText("no signal", 14, H / 2 + 6); return; }
+  let lo = Infinity, hi = -Infinity; for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const span = (hi - lo) || 1;
+  g.strokeStyle = colors[ch]; g.lineWidth = 1.6; g.beginPath();
+  a.forEach((v, i) => { const x = i / (SCOPE_N - 1) * W + (SCOPE_N - a.length) / (SCOPE_N - 1) * 0, y = H - 12 - (v - lo) / span * (H - 24); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
+}
+
+// ---- instrument panel: knobs, button, motion, head, piano
+const midi = { held: {}, connected: 0 }, glow = {};
+const NOTE = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"], ROOT_NAMES = ["A","B","C","D","E","F","G"];
+const nv = (k, d = 0) => { const s = stores.n[k]; return s && performance.now() - s.t < 3000 ? s.last : d; };
+function cvs(id) { const c = $(id), g = c.getContext("2d"); g.clearRect(0, 0, c.width, c.height); return [g, c.width, c.height]; }
+function dial(id, frac, steps, label, color) {
+  const [g, W, H] = cvs(id), cx = W / 2, cy = H / 2 + 10, r = 54, a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
+  g.lineWidth = 9; g.lineCap = "round";
+  g.strokeStyle = "#24242e"; g.beginPath(); g.arc(cx, cy - 8, r, a0, a1); g.stroke();
+  g.strokeStyle = color; g.beginPath(); g.arc(cx, cy - 8, r, a0, a0 + (a1 - a0) * frac); g.stroke();
+  const a = a0 + (a1 - a0) * frac; g.strokeStyle = "#fff"; g.lineWidth = 4;
+  g.beginPath(); g.moveTo(cx + Math.cos(a) * 20, cy - 8 + Math.sin(a) * 20); g.lineTo(cx + Math.cos(a) * (r - 6), cy - 8 + Math.sin(a) * (r - 6)); g.stroke();
+  g.fillStyle = "#8a8898"; g.font = "11px sans-serif"; g.textAlign = "center";
+  for (let i = 0; i < steps; i++) { const t = (i + 0.5) / steps, b = a0 + (a1 - a0) * t; g.fillRect(cx + Math.cos(b) * (r + 10) - 1, cy - 8 + Math.sin(b) * (r + 10) - 1, 3, 3); }
+}
+function bar(id, val, color, ends) {   // val -1..1, centre zero
+  const [g, W, H] = cvs(id), y = H / 2;
+  g.fillStyle = "#24242e"; g.fillRect(10, y - 8, W - 20, 16);
+  g.fillStyle = color; const x0 = W / 2, x1 = W / 2 + val * (W / 2 - 10); g.fillRect(Math.min(x0, x1), y - 8, Math.abs(x1 - x0), 16);
+  g.fillStyle = "#fff"; g.fillRect(x1 - 2, y - 14, 4, 28);
+  g.fillStyle = "#8a8898"; g.font = "11px sans-serif"; g.textAlign = "left"; g.fillText(ends[0], 10, y + 32); g.textAlign = "right"; g.fillText(ends[1], W - 10, y + 32);
+}
+function drawInstrument(now) {
+  const p1 = nv("controller/pot1", 512) / 1023, p2 = nv("controller/pot2", 512) / 1023;
+  const kz = Math.min(6, Math.floor(p1 * 7)), rz = Math.min(4, Math.floor(p2 * 5));
+  dial("k1", p1, 7, "", "#ff5fb0"); $("k1v").textContent = ROOT_NAMES[kz];
+  dial("k2", p2, 5, "", "#6ee7d8"); $("k2v").textContent = ["lowest", "low", "middle", "high", "highest"][rz];
+  const b = nv("controller/button1") > 0.5;
+  { const [g, W, H] = cvs("btn"); g.fillStyle = b ? "#ffb347" : "#24242e"; g.beginPath(); g.arc(W / 2, H / 2, 40, 0, 7); g.fill(); g.strokeStyle = "#8a8898"; g.lineWidth = 3; g.stroke(); }
+  $("btnv").textContent = b ? "PRESSED" : "up";
+  const gy = nv("controller/gyro"), bend = nv("controller/gyro_bend");
+  bar("mot", bend, "#ff5fb0", ["bend down", "bend up"]); { const c = $("mot").getContext("2d"); c.fillStyle = "#24242e"; c.fillRect(14, 20, 172, 12); c.fillStyle = "#a78bfa"; c.fillRect(14, 20, 172 * Math.min(1, gy), 12); c.fillStyle = "#8a8898"; c.font = "11px sans-serif"; c.textAlign = "left"; c.fillText("moving", 14, 16); }
+  $("motv").textContent = (gy * 100).toFixed(0) + "% · " + (bend * 3).toFixed(1) + " st";
+  const nod = (nv("motion/pitch", 0.5) - 0.5) * 2, tilt = (nv("motion/roll", 0.5) - 0.5) * 2;
+  { const [g, W, H] = cvs("head"), cx = W / 2, cy = H / 2;
+    g.strokeStyle = "#24242e"; g.lineWidth = 2; g.strokeRect(10, 10, W - 20, H - 20); g.beginPath(); g.moveTo(cx, 10); g.lineTo(cx, H - 10); g.moveTo(10, cy); g.lineTo(W - 10, cy); g.stroke();
+    g.fillStyle = "#6ee7d8"; g.beginPath(); g.arc(cx + tilt * (W / 2 - 14), cy - nod * (H / 2 - 14), 9, 0, 7); g.fill();
+    g.fillStyle = "#8a8898"; g.font = "11px sans-serif"; g.textAlign = "center"; g.fillText("louder (head back)", cx, 24); g.fillText("quieter (head forward)", cx, H - 14);
+    g.textAlign = "left"; g.fillText("L", 14, cy - 4); g.textAlign = "right"; g.fillText("R", W - 14, cy - 4); }
+  $("headv").textContent = (nod >= 0 ? "loud " : "soft ") + Math.abs(nod * 100).toFixed(0) + "% · " + (Math.abs(tilt) < .08 ? "centre" : (tilt < 0 ? "L " : "R ") + Math.abs(tilt * 80).toFixed(0));
+  // piano C2..C7 (36..96), white keys first then black
+  const [g, W, H] = cvs("piano"), LO = 36, HI = 96, whites = []; for (let n = LO; n <= HI; n++) if (![1,3,6,8,10].includes(n % 12)) whites.push(n);
+  const kw = W / whites.length, pos = {}; whites.forEach((n, i) => pos[n] = i * kw);
+  const col = (n) => { const h = midi.held[n]; if (h) return "#ff5fb0"; const gl = glow[n]; if (gl) { const a = 1 - (now - gl.t) / (gl.src === "key" ? 900 : 700); if (a > 0) return (gl.src === "key" ? "rgba(255,95,176," : "rgba(110,231,216,") + a.toFixed(2) + ")"; } return null; };
+  for (const n of whites) { g.fillStyle = "#e8e6ef"; g.fillRect(pos[n] + 1, 0, kw - 2, H); const c = col(n); if (c) { g.fillStyle = c; g.fillRect(pos[n] + 1, 0, kw - 2, H); } if (n % 12 === 0) { g.fillStyle = "#555"; g.font = "12px sans-serif"; g.textAlign = "left"; g.fillText("C" + (n / 12 - 1), pos[n] + 4, H - 6); } }
+  for (let n = LO; n <= HI; n++) if ([1,3,6,8,10].includes(n % 12)) { const x = pos[n - 1] + kw * 0.68; g.fillStyle = "#0b0b0e"; g.fillRect(x, 0, kw * 0.64, H * 0.62); const c = col(n); if (c) { g.fillStyle = c; g.fillRect(x, 0, kw * 0.64, H * 0.62); } }
+  const cnt = Object.keys(midi.held).length;
+  $("instinfo").textContent = (midi.connected ? "MIDI keyboard connected" : "no MIDI keyboard") + (cnt ? " · " + cnt + " held" : "") + " · pink = you, teal = synth";
+}
+
+function frame() {
+  const now = performance.now(); let total = 0;
+  drawInstrument(now);
+  for (const grp of ["c", "n", "m", "v"]) {
+    const keys = Object.keys(stores[grp]).sort(); let shown = 0;
+    for (const k of keys) {
+      total++;
+      const r = rowFor(grp, k), s = stores[grp][k];
+      const vis = !q || r.id.toLowerCase().includes(q);
+      r.el.style.display = vis ? "" : "none";
+      if (!vis) continue; shown++;
+      r.el.classList.toggle("over", s.over); r.el.classList.toggle("stale", now - s.t > 2500);
+      r.v.textContent = fmt(s.last);
+      spark(r.cv, s, s.over ? "#ffb347" : grp === "c" ? "#a78bfa" : "#6ee7d8");
+    }
+    // keep DOM sorted alphabetically as new signals appear
+    const host = $("g_" + grp);
+    if (host.children.length !== keys.length || host.dataset.n !== String(keys.length)) {
+      keys.forEach(k => host.appendChild(rowEls[grp + "/" + k].el)); host.dataset.n = keys.length;
+    }
+    if (!keys.length && !host.querySelector(".empty")) host.innerHTML = '<div class="empty">nothing received yet</div>';
+    else if (keys.length) host.querySelector(".empty")?.remove();
+  }
+  for (const ch of Object.keys(raw)) drawScope(ch);
+  $("count").textContent = total + " signals";
+  requestAnimationFrame(frame);
+}
+setInterval(() => {
+  const sim = stores.n.simulate, m = $("mode");
+  const isSim = sim && sim.last >= 0.5 && performance.now() - sim.t < 3000;
+  m.textContent = isSim ? "SIMULATED DATA" : "LIVE DATA"; m.className = "pill " + (isSim ? "bad" : "ok");
+}, 500);
+setInterval(() => { $("rate").textContent = msgs + " msg/s"; msgs = 0; }, 1000);
+// show placeholders immediately
+for (const g of ["c","n","m","v"]) $("g_" + g).innerHTML = '<div class="empty">nothing received yet</div>';
+connect(); frame();
+</script>

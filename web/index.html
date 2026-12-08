@@ -1,0 +1,530 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>NeuroTone</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  canvas { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  .vv { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+</style>
+<video class="vv" id="v0" muted playsinline></video>
+<video class="vv" id="v1" muted playsinline></video>
+<video class="vv" id="m0" muted playsinline></video>
+<video class="vv" id="m1" muted playsinline></video>
+<canvas id="gl"></canvas>
+<canvas id="hud"></canvas>
+<script>
+"use strict";
+// NeuroTone: the video, a chrome mask on the people, and the beat leaving their bodies. Sound lives in neurotone_synth.py.
+const Q = new URLSearchParams(location.search);
+const S = { n: {}, v: {}, connected: false, lastMsg: 0 };              // live data from the server: n = body data, v = what the synth is doing
+const sm = {};
+const smooth = (k, x, a) => (sm[k] = (sm[k] === undefined ? x : sm[k] * (1 - a) + x * a));
+const num = (k, d) => (S.n[k] === undefined ? d : S.n[k]);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+let fxScale = Q.has("FX") ? +Q.get("FX") : 0.75;                       // every visual effect at 75% of full strength; - / = change it
+let thump = 0, tick = 0, kick = 0, lastBeat = null, lastT = performance.now() / 1000;
+let lastStep = null, lastPad = null, lastStut = null, lastEl = null, elT0 = 0, stutActive = false;
+let NAMES = [], pendingV = null;                                       // clip file names, in the order the synth counts them
+let showHelp = false;
+
+// ---------------------------------------------------------------- data link
+let ws;
+const latMs = (m) => Math.max(0, (m.v.lat ?? 0.17) * 1000 - 20);        // wait for the sound to reach your ears
+function connect() {
+  ws = new WebSocket("ws://" + location.hostname + ":8781");
+  ws.onopen = () => (S.connected = true);
+  ws.onclose = () => { S.connected = false; setTimeout(connect, 1000); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    S.lastMsg = performance.now(); S.n = m.n;
+    if (m.v.serial !== undefined && m.v.serial !== S.v.serial) { if (NAMES.length) playVideo(m.v); else pendingV = m.v; }
+    if (m.v.beat !== undefined && m.v.beat !== lastStep) {                  // every sixteenth step of the beat
+      const st = ((Math.round(m.v.beat) % 16) + 16) % 16; lastStep = m.v.beat;
+      setTimeout(() => { if (st % 4 === 0) thump = 1; else if (st % 4 === 2) tick = 1; }, latMs(m));
+    }
+    if (m.v.elapsed !== undefined && m.v.elapsed !== lastEl) { lastEl = m.v.elapsed; elT0 = performance.now(); }   // the synth's playhead, pinged every second
+    if (m.v.stutn !== undefined && m.v.stutn !== lastStut) {               // the skip: replay the first moments, then land back on the real playhead
+      lastStut = m.v.stutn; const back = m.v.stuts < 0;
+      setTimeout(() => {
+        const vv = vids[cur];
+        if (back) { stutActive = false; swapAt = performance.now(); const ex = (lastEl ?? 0) + (performance.now() - elT0) / 1000; if (Number.isFinite(ex)) vv.currentTime = Number.isFinite(vv.duration) ? Math.min(vv.duration - 0.05, ex) : ex; }
+        else { stutActive = true; vv.currentTime = 0.02; }
+      }, latMs(m));
+    }
+    if (m.v.padn !== undefined && m.v.padn !== lastPad) { lastPad = m.v.padn; const big = m.v.padt === 1; setTimeout(() => { if (big) thump = 1; else tick = 1; }, latMs(m)); }
+    if (NAMES.length && m.v.next !== undefined && Math.round(m.v.next) !== Math.round(m.v.index)) preload(Math.round(m.v.next));
+    S.v = m.v;
+    if (m.midi) for (const [n, vel, src] of m.midi.on || []) grant(n % GROUPS, (src === "key" ? 0.9 : 0.22) * (0.4 + 0.6 * vel));     // you playing a key counts for more than the synth playing itself
+  };
+}
+connect();
+
+// ---------------------------------------------------------------- videos and masks (two players each: one plays, one preloads the next)
+const vids = [document.getElementById("v0"), document.getElementById("v1")];
+const mids = [document.getElementById("m0"), document.getElementById("m1")];
+let swapAt = 0, swapMax = 0, driftMs = 0, driftMax = 0, maskSrc = null, cur = 0, preIdx = -1, lastVT = -1, maskSeen = -1, maskOn = 0, vtexW = 0, vtexH = 0, mtexW = 0, mtexH = 0, lastResync = 0, lastMaskSeek = 0, vidAspect = 16 / 9;
+fetch("/manifest.json").then((r) => r.json()).then((m) => { NAMES = m.map((x) => x.name); if (pendingV) { playVideo(pendingV); pendingV = null; } }).catch(() => {});
+const nameOf = (i) => NAMES[Math.round(i)];
+function preload(i) {
+  if (i === preIdx || i === undefined) return;
+  preIdx = i;
+  const e = vids[1 - cur]; e.src = "/video/" + nameOf(i) + ".mp4"; e.preload = "auto"; e.load();
+  const mm = mids[1 - cur]; mm.src = "/mask/" + nameOf(i) + ".mp4"; mm.preload = "auto"; mm.load();
+}
+function swapTo(e, elapsed) {                                           // a plain cut: nothing between videos
+  if (elapsed > 1.5) e.currentTime = elapsed;
+  e.play().catch(() => {});
+  vids[cur].pause(); mids[cur].pause();
+  const mm = mids[vids.indexOf(e)]; if (elapsed > 1.5) mm.currentTime = elapsed; mm.play().catch(() => {});
+  maskSeen = -1; cur = vids.indexOf(e); lastVT = -1; swapAt = performance.now();
+}
+function playVideo(v) {
+  const other = vids[1 - cur];
+  if (preIdx === Math.round(v.index) && other.readyState >= 2) { swapTo(other, v.elapsed || 0); preIdx = -1; return; }
+  other.src = "/video/" + nameOf(v.index) + ".mp4"; preIdx = -1;        // not preloaded (the first video, or a late joiner)
+  const mo = mids[1 - cur]; mo.src = "/mask/" + nameOf(v.index) + ".mp4"; mo.load();
+  other.addEventListener("loadeddata", () => swapTo(other, v.elapsed || 0), { once: true });
+  other.load();
+}
+
+// ---------------------------------------------------------------- WebGL
+const cvGL = document.getElementById("gl"), cvHUD = document.getElementById("hud");
+const gl = cvGL.getContext("webgl2", { alpha: false, preserveDrawingBuffer: true, antialias: false });
+const cx = cvHUD.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  for (const c of [cvGL, cvHUD]) { c.width = (W * DPR) | 0; c.height = (H * DPR) | 0; }
+}
+addEventListener("resize", resize); resize();
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+  return p;
+}
+const quad = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+const post = program(`#version 300 es
+in vec2 q; out vec2 uv; void main(){ uv = q * 0.5 + 0.5; gl_Position = vec4(q, 0.0, 1.0); }`,
+`#version 300 es
+precision highp float; in vec2 uv; out vec4 o;
+uniform sampler2D uV, uM, uP, uQ;
+uniform float uStr, uGlow, uSub, uEco, uLr; uniform vec2 uL;
+uniform float uMk, uThump, uTick, uPm, uVA, uSA, uT, uBeat, uS; uniform vec2 uPx;
+vec3 PP(vec2 p, float lod){ return textureLod(uP, p, lod).rgb + textureLod(uQ, p, lod + 1.5).rgb; }   // rich particles stay sharp, the poor ones are soft
+vec2 cover(vec2 p, float va){ float s = uSA / va; vec2 c = p - 0.5; if (s > 1.0) c.y /= s; else c.x *= s; return c + 0.5; }
+void main(){
+  // the picture: a small beat-driven wobble, a punch-in on every kick at the party, a soft haze when free, a squeeze when pressured
+  vec2 pe = vec2(10.0) * uPx;                                                    // the particle field pushes the picture around
+  float pgx = dot(PP(uv + vec2(pe.x, 0.0), 3.0), vec3(0.33)) - dot(PP(uv - vec2(pe.x, 0.0), 3.0), vec3(0.33));
+  float pgy = dot(PP(uv + vec2(0.0, pe.y), 3.0), vec3(0.33)) - dot(PP(uv - vec2(0.0, pe.y), 3.0), vec3(0.33));
+  float pd = dot(PP(uv, 2.0), vec3(0.33));
+  vec2 disp = vec2(pgx, pgy) * uStr + (uv - 0.5) * pd * uStr * 0.25;
+  disp += (0.5 - uv) * 0.035 * uThump * uPm;
+  disp += 0.004 * uBeat * vec2(sin(uv.y * 30.0 + uT * 3.0), cos(uv.x * 30.0 + uT * 2.7));
+  disp += 0.0015 * (1.0 - uS) * vec2(sin(uv.y * 8.0 + uT * 0.8), cos(uv.x * 8.0 + uT * 0.7));
+  vec3 vc = vec3(texture(uV, cover(uv + disp * 1.35, uVA)).r, texture(uV, cover(uv + disp, uVA)).g, texture(uV, cover(uv + disp * 0.7, uVA)).b);
+  // the mask: liquid chrome on the people, a glowing rim, and the beat leaves the body as rings
+  vec2 muv = cover(uv + disp * 0.5, uVA);
+  float m = texture(uM, muv).r * uMk;
+  // palette: chrome silver, chrome pink, chrome blue, chrome white. cold = blue, party = pink, white flashes on the beat
+  vec3 mcol = mix(vec3(0.95, 0.55, 0.85), vec3(0.45, 0.65, 1.0), uS);
+  mcol = mix(mcol, vec3(1.0, 0.96, 1.0), 0.5 + 0.5 * sin(uT * 0.6 + uv.x * 2.0) > 0.85 ? 0.8 : 0.0);
+  float lum0 = dot(vc, vec3(0.3, 0.59, 0.11));
+  vec2 ce = 7.0 * uPx;
+  float hL = textureLod(uM, cover(uv - vec2(ce.x, 0.0), uVA), 2.0).r, hR = textureLod(uM, cover(uv + vec2(ce.x, 0.0), uVA), 2.0).r;
+  float hD = textureLod(uM, cover(uv - vec2(0.0, ce.y), uVA), 2.0).r, hU = textureLod(uM, cover(uv + vec2(0.0, ce.y), uVA), 2.0).r;
+  vec3 nrm = normalize(vec3((hL - hR) * 7.0 + (lum0 - 0.5) * 0.7 * sin(uT * 0.7 + uv.y * 9.0), (hD - hU) * 7.0 + (lum0 - 0.5) * 0.7, 1.0));
+  float ph = 0.5 + 0.5 * sin(dot(nrm.xy, vec2(0.7, 0.5)) * 7.0 + nrm.z * 2.0 + uT * 0.25);
+  vec3 silver = vec3(0.80, 0.84, 0.90), cpink = vec3(1.0, 0.52, 0.82), cblue = vec3(0.45, 0.66, 1.0), cwhite = vec3(1.0);
+  vec3 irid = mix(mix(silver, mix(cblue, cpink, uPm), ph), cwhite, smoothstep(0.78, 1.0, ph));       // bands of chrome, only these four colours
+  float spec = pow(max(dot(nrm, normalize(vec3(0.4, 0.6, 0.7))), 0.0), 22.0);
+  vec3 chrome = irid * (0.42 + 0.5 * lum0) * mix(vec3(1.0), mcol, 0.25) + spec * 0.5;
+  // solid chrome, but the person underneath still shows: the picture's own light and shade carve the chrome, and a little of the real colour comes through
+  vec3 detail = chrome * (0.35 + 1.3 * lum0) + vc * 0.22;
+  vc = mix(vc, detail, smoothstep(0.15, 0.45, m / max(uMk, 0.001)) * 0.92);
+  // a world that was not made for them: with a person in frame, everything around them sinks into black. no person, the world shows.
+  float body = smoothstep(0.08, 0.5, textureLod(uM, muv, 1.5).r);
+  vc *= 1.0 - uSub * (1.0 - body) * 0.95;
+  // whose story is lit: a light follows the particles holding the most resource. outside it the picture sinks to half and loses colour, never to black.
+  float lit = 1.0 - smoothstep(uLr * 0.3, uLr, length((uv - uL) * vec2(uSA, 1.0)));
+  vc *= mix(1.0, 0.5 + 0.5 * lit, uEco);
+  vc = mix(vec3(dot(vc, vec3(0.3, 0.59, 0.11))), vc, mix(1.0, 0.55 + 0.45 * lit, uEco));
+  vec2 ee = 6.0 * uPx;
+  float mgx = textureLod(uM, cover(uv + vec2(ee.x, 0.0), uVA), 1.0).r - textureLod(uM, cover(uv - vec2(ee.x, 0.0), uVA), 1.0).r;
+  float mgy = textureLod(uM, cover(uv + vec2(0.0, ee.y), uVA), 1.0).r - textureLod(uM, cover(uv - vec2(0.0, ee.y), uVA), 1.0).r;
+  float rim = clamp(length(vec2(mgx, mgy)) * 5.0, 0.0, 1.0) * uMk;
+  float bl = textureLod(uM, muv, mix(0.5, 6.5, 1.0 - clamp(uThump, 0.0, 1.0))).r * uMk;
+  float ring = exp(-pow((bl - 0.4) * 14.0, 2.0)) * uThump * (1.0 - m * 0.7);
+  float bl2 = textureLod(uM, muv, mix(0.5, 4.0, 1.0 - clamp(uTick, 0.0, 1.0))).r * uMk;
+  float ring2 = exp(-pow((bl2 - 0.4) * 14.0, 2.0)) * uTick * 0.35 * (1.0 - m * 0.7);
+  vc += mcol * (rim * (0.12 + 0.35 * uThump + 0.15 * uTick) + ring * 0.5 + ring2 * 0.5);
+  vc += mcol * m * uThump * 0.06;                                                                           // the body flares on the kick
+  // mood grading: pressure drains and cools the colour and closes in from the edges; the party saturates and flashes
+  float lum = dot(vc, vec3(0.3, 0.59, 0.11));
+  vc = mix(vc, vec3(lum) * vec3(0.9, 0.97, 1.08), uS * 0.4);
+  vc *= 1.0 - uS * 0.45 * smoothstep(0.25, 0.95, length(uv - 0.5) * 1.6);
+  float lg = dot(vc, vec3(0.3, 0.59, 0.11));
+  vc = mix(vec3(lg), vc, 1.0 + 0.3 * uPm);
+  vc *= 1.0 + uPm * (0.12 + 0.3 * uThump);
+  vc += PP(uv, 0.0) * uGlow;
+  o = vec4(vc, 1.0);
+}`);
+function newTex() {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  return t;
+}
+const vtex = newTex(), mtex = newTex();
+function upload(tex, src, w, h, sizeRef) {                              // reuse the texture: no new allocation every frame
+  gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  if (sizeRef.w === w && sizeRef.h === h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); sizeRef.w = w; sizeRef.h = h; }
+}
+const vSize = { w: 0, h: 0 }, mSize = { w: 0, h: 0 };
+
+// ?test=1 shows a test pattern and two blobs instead of footage, to check the look without a video
+if (Q.has("test")) {
+  const c = document.createElement("canvas"); c.width = 1920; c.height = 1080; const g = c.getContext("2d");
+  const grd = g.createLinearGradient(0, 0, 1920, 1080); grd.addColorStop(0, "#2a6"); grd.addColorStop(1, "#a36"); g.fillStyle = grd; g.fillRect(0, 0, 1920, 1080);
+  g.strokeStyle = "#fff"; g.lineWidth = 3; for (let x = 0; x < 1920; x += 120) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 1080); g.stroke(); } for (let y = 0; y < 1080; y += 120) { g.beginPath(); g.moveTo(0, y); g.lineTo(1920, y); g.stroke(); }
+  g.fillStyle = "#fff"; g.font = "bold 220px sans-serif"; g.fillText("VIDEO", 560, 640);
+  upload(vtex, c, 1920, 1080, vSize);
+  const mc = document.createElement("canvas"); mc.width = 480; mc.height = 270; const mg = mc.getContext("2d");
+  mg.fillStyle = "#000"; mg.fillRect(0, 0, 480, 270); mg.fillStyle = "#fff";
+  mg.beginPath(); mg.ellipse(170, 150, 55, 95, 0, 0, 7); mg.fill(); mg.beginPath(); mg.ellipse(320, 140, 45, 85, 0, 0, 7); mg.fill();
+  mg.filter = "blur(4px)"; mg.drawImage(mc, 0, 0);
+  upload(mtex, mc, 480, 270, mSize); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  maskOn = 1; maskSrc = mc; window.__test = true;
+  if (Q.has("beat")) setInterval(() => { thump = 1; }, 700);
+}
+
+// ---------------------------------------------------------------- tiny particles: born on the edge of each person, thrown outward by the beat; they bend the picture
+const RICH_AT = 0.6;                                                     // wealth above this draws on the sharp, long-trail layer
+const pointProg = program(`#version 300 es
+in vec2 p; in vec3 c; in float s; in float w; uniform float layer; out vec3 vc; out float vw;
+void main(){ bool rich = w > ${RICH_AT.toFixed(2)}; gl_Position = (rich == (layer > 0.5)) ? vec4(p, 0.0, 1.0) : vec4(3.0, 3.0, 0.0, 1.0); gl_PointSize = s; vc = c; vw = w; }`,
+`#version 300 es
+precision mediump float; in vec3 vc; in float vw; out vec4 o;
+void main(){ vec2 d = gl_PointCoord - 0.5; float soft = exp(-dot(d, d) * 9.0), hard = 1.0 - smoothstep(0.40, 0.48, length(d));
+  o = vec4(vc * mix(soft, hard, smoothstep(0.35, 0.75, vw)), 1.0); }`);
+const fadeProg = program(`#version 300 es
+in vec2 q; void main(){ gl_Position = vec4(q, 0.0, 1.0); }`,
+`#version 300 es
+precision mediump float; uniform float a; uniform float sub; out vec4 o; void main(){ o = vec4(vec3(sub), a); }`);
+const N = 2200, PX = new Float32Array(N), PY = new Float32Array(N), PVX = new Float32Array(N), PVY = new Float32Array(N), PL = new Float32Array(N), PNX = new Float32Array(N), PNY = new Float32Array(N);
+const vbuf = new Float32Array(N * 7), pbuf = gl.createBuffer();
+PL.fill(-1);
+// two layers of particles, each with its own trail: the poor fade fast, the rich leave long clean trails
+let FW = 2, FH = 2;
+const LAYERS = [{ fbo: null, tex: null, fade: 0.32, sub: 3 / 255 }, { fbo: null, tex: null, fade: 0.028, sub: 1 / 255 }];
+function makeFBO() {
+  FW = Math.min(cvGL.width, 1920); FH = Math.max(2, Math.round(FW * cvGL.height / cvGL.width));
+  for (const L of LAYERS) {
+    if (L.tex) gl.deleteTexture(L.tex);
+    L.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, L.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, FW, FH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (!L.fbo) L.fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, L.fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, L.tex, 0);
+    gl.viewport(0, 0, FW, FH); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+makeFBO(); addEventListener("resize", makeFBO);
+const MCW = 80, MCH = 45, mcv = document.createElement("canvas"); mcv.width = MCW; mcv.height = MCH;
+const mcx = mcv.getContext("2d", { willReadFrequently: true });
+const EDGE = { n: 0, x: new Float32Array(900), y: new Float32Array(900), nx: new Float32Array(900), ny: new Float32Array(900) };
+let edgeStamp = 0, subjTarget = 0;
+function toClip(u, v) {                                                  // mask coordinates -> screen, undoing the cover crop
+  const sc = (W / H) / vidAspect; let cxm = u - .5, cym = v - .5;
+  if (sc > 1) cym *= sc; else cxm /= sc;
+  return [cxm * 2, cym * 2];
+}
+function refreshEdges() {                                                // ~7 times a second: find the outline of the people in the mask
+  const src = window.__test ? maskSrc : mids[cur];
+  if (!maskOn || !src || performance.now() - edgeStamp < 140) return;
+  edgeStamp = performance.now();
+  try { mcx.drawImage(src, 0, 0, MCW, MCH); } catch (e) { return; }
+  const d = mcx.getImageData(0, 0, MCW, MCH).data, g = (x, y) => d[((y < 0 ? 0 : y >= MCH ? MCH - 1 : y) * MCW + (x < 0 ? 0 : x >= MCW ? MCW - 1 : x)) * 4] / 255;
+  let n = 0;
+  for (let y = 0; y < MCH && n < 899; y++) for (let x = 0; x < MCW && n < 899; x++) {
+    if (g(x, y) < .5 || (g(x - 1, y) > .5 && g(x + 1, y) > .5 && g(x, y - 1) > .5 && g(x, y + 1) > .5)) continue;
+    const gx = g(x + 1, y) - g(x - 1, y), gy = g(x, y + 1) - g(x, y - 1), gl_ = Math.hypot(gx, gy) || 1;
+    const [px, py] = toClip((x + .5) / MCW, 1 - (y + .5) / MCH);
+    EDGE.x[n] = px; EDGE.y[n] = py; EDGE.nx[n] = -gx / gl_; EDGE.ny[n] = gy / gl_; n++;
+  }
+  EDGE.n = n;
+  let on = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 127) on++;
+  const cov = on / (MCW * MCH); subjTarget = cov < 0.012 ? 0 : cov > 0.03 ? 1 : (cov - 0.012) / 0.018;      // how much of the frame is a person
+}
+// ---------------------------------------------------------------- the economy
+// Every particle holds a hidden resource. It decides how the particle looks, where it drifts and whether the light finds it.
+// Most start with very little and a few with a lot; nobody chose that. A note played or a knob turned hands resource to one group of particles,
+// the total is fixed, so everyone else's share shrinks. The headband sets the total: how much light there is to give.
+const GROUPS = 12;                                                       // a note's pitch class picks which group is favoured
+const RB = new Float32Array(N), RR = new Float32Array(N), GRP = new Uint8Array(N);
+for (let i = 0; i < N; i++) { RB[i] = 0.05 + 0.95 * Math.pow(Math.random(), 9); RR[i] = RB[i]; GRP[i] = (Math.random() * GROUPS) | 0; }
+const eco = { budget: 0.24, lx: 0.5, ly: 0.5, pot1: null, pot2: null };
+const wealth = (i) => clamp(RR[i], 0, 1);
+function grant(group, amount) { for (let i = 0; i < N; i++) if (GRP[i] === group) RR[i] += amount; }
+function returnToBirthright(dt) { const k = dt / 7; for (let i = 0; i < N; i++) RR[i] += (RB[i] - RR[i]) * k; }   // what was given slowly drains back
+function holdTotalAt(budget) { let s = 0; for (let i = 0; i < N; i++) s += RR[i]; const f = budget * N / (s || 1); for (let i = 0; i < N; i++) RR[i] *= f; }
+function lightToGive() { return clamp(0.22 + 0.2 * ((sm.a ?? .5) - .5) - 0.06 * ((sm.b ?? .5) - .5), 0.12, 0.38); }   // calm: more to give. strain: less
+function knobsDirectResource(dt) {
+  for (const k of ["pot1", "pot2"]) {
+    const v = num("controller/" + k, 512) / 1023, last = eco[k]; eco[k] = v;
+    if (last !== null && Math.abs(v - last) > 0.003) grant(Math.min(GROUPS - 1, Math.floor(v * GROUPS)), Math.min(0.5, Math.abs(v - last) * 14));
+  }
+}
+function stepEconomy(dt) {
+  knobsDirectResource(dt); returnToBirthright(dt);
+  eco.budget += (lightToGive() - eco.budget) * Math.min(1, dt * 0.8);
+  holdTotalAt(eco.budget);
+}
+// how the particles were before: born on the edge of a person, thrown outward by the beat, swirling and drifting with the mood (weight when pressured, lift when free)
+const RICH = [1, .93, .78], POOR = [.34, .43, .62];
+const PXs = new Float32Array(N), PYs = new Float32Array(N), pnx = new Float32Array(N), pny = new Float32Array(N), SC = 3.2;   // old particle space: 3.2 units = half the screen height
+function stepParticles(t, dt) {
+  refreshEdges(); if (!maskOn) subjTarget = 0; smooth("sub", subjTarget, dt * 2.5);
+  stepEconomy(dt); let lsx = 0, lsy = 0, lsw = 0;
+  const pm = sm.pm ?? 0, Sv = sm.S ?? .7, beta = sm.b ?? .5, pitch = sm.p ?? .5, aspect = FW / FH;
+  const cxw = 0, cyw = (.5 - pitch) * 1.6 - Sv * .6, swirl = .3 + 1.1 * (1 - Sv) + 1.6 * pm, turb = .1 + 2.0 * Sv * (.4 + beta);
+  const intensity = (.32 + .26 * (1 - Sv) + kick * .12 + thump * .6 + tick * .12) * (1 + .35 * pm);
+  for (let i = 0; i < N; i++) {
+    if (PL[i] <= 0) {
+      if (EDGE.n < 20) { PL[i] = -1; continue; }
+      const j = (Math.random() * EDGE.n) | 0;
+      PXs[i] = EDGE.x[j] * aspect * SC + (Math.random() - .5) * .08; PYs[i] = EDGE.y[j] * SC + (Math.random() - .5) * .08;
+      pnx[i] = EDGE.nx[j]; pny[i] = EDGE.ny[j];
+      PVX[i] = pnx[i] * (.6 + Math.random()); PVY[i] = pny[i] * (.6 + Math.random()); PL[i] = .6 + Math.random() * .4;
+    }
+    const w = wealth(i);
+    const dx = PXs[i] - cxw, dy = PYs[i] - cyw, r = Math.hypot(dx, dy) + 1e-4, rx = dx / r, ry = dy / r;
+    let fx = -ry * swirl, fy = rx * swirl;
+    fy += .9 * (1 - Sv) - .8 * Sv;
+    fx += Math.sin(PYs[i] * 2.3 + t * 1.7) * turb * .5; fy += Math.sin(PXs[i] * 2.3 + t * 2.1) * turb * .5;
+    const o2 = (1.1 + .9 * pm + thump * (16 + 8 * pm)) * (1 - .7 * w);          // the beat throws the poor out; the rich stay put
+    fx += pnx[i] * o2; fy += pny[i] * o2;
+    fx += -dx * 0.55 * w * w + rx * 0.9 * (1 - w); fy += -dy * 0.55 * w * w + ry * 0.9 * (1 - w);     // the rich are drawn to the centre, everyone else drifts to the edges
+    fx *= .5; fy *= .5;
+    PVX[i] += fx * dt; PVY[i] += fy * dt;
+    const drag = Math.exp(-dt * (1.4 + 1.6 * w)); PVX[i] *= drag; PVY[i] *= drag;
+    PXs[i] += PVX[i] * dt; PYs[i] += PVY[i] * dt; PL[i] -= dt * (.12 + .3 * (1 - w));       // the rich last; the poor are gone quickly
+    const speed = Math.min(1, Math.hypot(PVX[i], PVY[i]) / 3), fade = PL[i] > 0 ? Math.min(1, PL[i] * 3) * (.5 + .5 * speed) * intensity : 0;
+    // one restrained palette: bone white for those who have, cold slate for those who do not
+    const mx = Math.min(1, Math.max(0, (w - .15) / .6)), o = i * 7, gain = fade * (.22 + 1.55 * w * w) * 2.2;
+    vbuf[o] = PXs[i] / (aspect * SC); vbuf[o + 1] = PYs[i] / SC;
+    vbuf[o + 2] = (POOR[0] * (1 - mx) + RICH[0] * mx) * gain; vbuf[o + 3] = (POOR[1] * (1 - mx) + RICH[1] * mx) * gain; vbuf[o + 4] = (POOR[2] * (1 - mx) + RICH[2] * mx) * gain;
+    vbuf[o + 5] = Math.max(1, (2 + 15 * Math.pow(w, 1.6)) * (FH / 1080) * Math.min(1, Math.max(0, PL[i]) * 3) * (1 + .3 * thump * w));
+    vbuf[o + 6] = w;
+    if (w > RICH_AT && PL[i] > 0) { const q = w * w; lsx += PXs[i] / (aspect * SC) * q; lsy += PYs[i] / SC * q; lsw += q; }
+  }
+  const k = Math.min(1, dt * 0.9);                                       // the light moves slowly, like attention does
+  eco.lx += ((lsw > 1e-3 ? lsx / lsw * .5 + .5 : .5) - eco.lx) * k; eco.ly += ((lsw > 1e-3 ? lsy / lsw * .5 + .5 : .5) - eco.ly) * k;
+}
+function drawParticles() {
+  gl.enable(gl.BLEND); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  const q = gl.getAttribLocation(fadeProg, "q");
+  LAYERS.forEach((L, li) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, L.fbo); gl.viewport(0, 0, FW, FH);
+    gl.useProgram(fadeProg); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(q); gl.vertexAttribPointer(q, 2, gl.FLOAT, false, 0, 0);
+    gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);          // fade a little
+    gl.uniform1f(gl.getUniformLocation(fadeProg, "a"), L.fade); gl.uniform1f(gl.getUniformLocation(fadeProg, "sub"), 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT); gl.blendFunc(gl.ONE, gl.ONE);                    // and take a fixed sliver away so no trail ever sticks
+    gl.uniform1f(gl.getUniformLocation(fadeProg, "a"), 1); gl.uniform1f(gl.getUniformLocation(fadeProg, "sub"), L.sub); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disableVertexAttribArray(q); gl.blendEquation(gl.FUNC_ADD);
+    gl.useProgram(pointProg); gl.blendFunc(gl.ONE, gl.ONE); gl.uniform1f(gl.getUniformLocation(pointProg, "layer"), li);
+    gl.bindBuffer(gl.ARRAY_BUFFER, pbuf); gl.bufferData(gl.ARRAY_BUFFER, vbuf, gl.DYNAMIC_DRAW);
+    const at = ["p", "c", "s", "w"].map((n) => gl.getAttribLocation(pointProg, n));
+    gl.enableVertexAttribArray(at[0]); gl.vertexAttribPointer(at[0], 2, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(at[1]); gl.vertexAttribPointer(at[1], 3, gl.FLOAT, false, 28, 8);
+    gl.enableVertexAttribArray(at[2]); gl.vertexAttribPointer(at[2], 1, gl.FLOAT, false, 28, 20);
+    gl.enableVertexAttribArray(at[3]); gl.vertexAttribPointer(at[3], 1, gl.FLOAT, false, 28, 24);
+    gl.drawArrays(gl.POINTS, 0, N);
+    at.forEach((a) => gl.disableVertexAttribArray(a));
+    gl.bindTexture(gl.TEXTURE_2D, L.tex); gl.generateMipmap(gl.TEXTURE_2D);
+  });
+  gl.disable(gl.BLEND);
+}
+
+// ---------------------------------------------------------------- mood: how heavy it feels, and how far into the party
+// strife (0..1) is the pressure: it eases over ten minutes and with calm, a lifted chin and the party; tension and a bowed head press it back.
+const T0 = performance.now();
+function stepMood(t, dt) {
+  const live = S.connected && performance.now() - S.lastMsg < 1500 && num("eeg/connected", 0) > 0.5;
+  const alpha = smooth("a", live ? num("eeg/alpha", .5) : .5 + .4 * Math.sin(t * .05), .03);
+  const beta = smooth("b", live ? num("eeg/beta", .5) : .5 + .4 * Math.sin(t * .08 + 1), .03);
+  const pitch = smooth("p", live ? num("motion/pitch", .5) : .5 + .3 * Math.sin(t * .07), .08);
+  const bc = num("pulse/beat_count", -1);
+  if (bc >= 0) { if (lastBeat !== null && bc !== lastBeat) kick += 1; lastBeat = bc; }       // your heartbeat
+  kick = Math.min(1, kick) * Math.exp(-dt * 4);
+  thump *= Math.exp(-dt * 5.5); tick *= Math.exp(-dt * 9);
+  const arc = Math.min(1, (performance.now() - T0) / 600000);
+  const pm = Q.has("PM") ? (sm.pm = +Q.get("PM")) : smooth("pm", clamp(S.v.party ?? 0, 0, 1), 0.04);   // 0 = cold in the water, 1 = party house
+  let target = clamp(0.82 - 0.55 * arc - 0.35 * (pitch - .5) * 2 - 0.25 * (alpha - .5) * 2 + 0.25 * (beta - .5) * 2, 0, 1) * (1 - 0.6 * pm);
+  if (Q.has("S")) target = +Q.get("S");
+  smooth("S", target, 0.012);
+}
+
+// ---------------------------------------------------------------- draw
+function drawPost(t) {
+  const vid = vids[cur];
+  if (!window.__test && vid.readyState >= 2 && vid.videoWidth && vid.currentTime !== lastVT) {
+    lastVT = vid.currentTime; vidAspect = vid.videoWidth / vid.videoHeight; upload(vtex, vid, vid.videoWidth, vid.videoHeight, vSize);
+  }
+  if (!window.__test && !stutActive && !vid.seeking && lastEl !== null && vid.readyState >= 2 && !vid.paused) {         // keep the picture locked to the sound
+    const expect = lastEl + (performance.now() - elT0) / 1000, err = expect - vid.currentTime;     // + = picture is behind the sound
+    const fresh = performance.now() - swapAt < 1200;                                                    // just cut: the new picture starts a few frames late, so catch up fast
+    driftMs = err * 1000; if (fresh) swapMax = Math.max(swapMax, Math.abs(driftMs)); else driftMax = Math.max(driftMax, Math.abs(driftMs));
+    if (Math.abs(err) > 0.5 && expect < vid.duration - 0.2 && performance.now() - lastResync > 1500) { vid.currentTime = expect; lastResync = performance.now(); }      // far off: jump
+    else vid.playbackRate = Math.abs(err) < 0.015 ? 1 : fresh ? clamp(1 + err * 8, 0.5, 3) : clamp(1 + err * 2.5, 0.7, 1.4);                // close: speed up or slow down a hair until it is locked (the picture has no sound, so you cannot hear it)
+  }
+  const mv = mids[cur];
+  if (!window.__test && mv.readyState >= 2 && mv.videoWidth) {
+    const md = vid.currentTime - mv.currentTime;                                                       // the mask follows the picture: nudge its speed, seek only if far off
+    if (Math.abs(md) > 0.4 && performance.now() - lastMaskSeek > 800) { mv.currentTime = vid.currentTime; lastMaskSeek = performance.now(); }
+    else mv.playbackRate = clamp(1 + md * 1.5, 0.8, 1.25);
+    if (mv.currentTime !== maskSeen) {
+      maskSeen = mv.currentTime; upload(mtex, mv, mv.videoWidth, mv.videoHeight, mSize);
+      gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    }
+    maskOn = 1;
+  } else if (!window.__test) maskOn = 0;
+  drawParticles();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cvGL.width, cvGL.height);
+  gl.useProgram(post);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  const q = gl.getAttribLocation(post, "q"); gl.enableVertexAttribArray(q); gl.vertexAttribPointer(q, 2, gl.FLOAT, false, 0, 0);
+  const U = (n) => gl.getUniformLocation(post, n);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, vtex); gl.uniform1i(U("uV"), 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, mtex); gl.uniform1i(U("uM"), 1);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, LAYERS[1].tex); gl.uniform1i(U("uP"), 2);          // rich particles
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, LAYERS[0].tex); gl.uniform1i(U("uQ"), 3);          // poor particles
+  gl.uniform2f(U("uL"), eco.lx, eco.ly); gl.uniform1f(U("uLr"), 0.25 + eco.budget * 1.2); gl.uniform1f(U("uEco"), fxScale);
+  gl.uniform1f(U("uStr"), (0.25 + 0.6 * (sm.S ?? .7) + 0.4 * kick + 1.8 * thump + 0.3 * tick) * fxScale * (window.__test ? 1.6 : 1)); gl.uniform1f(U("uGlow"), fxScale); gl.uniform1f(U("uSub"), sm.sub ?? 0);
+  gl.uniform1f(U("uMk"), maskOn * fxScale); gl.uniform1f(U("uPm"), (sm.pm ?? 0) * fxScale); gl.uniform1f(U("uS"), (sm.S ?? .7) * fxScale);
+  gl.uniform1f(U("uThump"), Math.min(1, thump)); gl.uniform1f(U("uTick"), Math.min(1, tick)); gl.uniform1f(U("uBeat"), Math.min(1, kick + thump) * fxScale);
+  gl.uniform1f(U("uVA"), vidAspect); gl.uniform1f(U("uSA"), cvGL.width / cvGL.height); gl.uniform1f(U("uT"), t);
+  gl.uniform2f(U("uPx"), 1 / FW, 1 / FH);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.disableVertexAttribArray(q);
+}
+
+// ---------------------------------------------------------------- keyboard: the whole keyboard is the instrument (the synth does the work)
+const held = new Set(), ctl = { pitch: null, roll: null };
+function sendCtl(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+function stepKeys(dt) {                                                  // arrows are the head: up/down = nod, left/right = tilt; they spring back
+  const set = {}, clear = [];
+  const spring = (name, key, up, down) => {
+    if (held.has(up) || held.has(down)) {
+      if (ctl[name] === null) ctl[name] = num(key, .5);
+      ctl[name] = clamp(ctl[name] + ((held.has(up) ? 1 : 0) - (held.has(down) ? 1 : 0)) * dt, 0, 1); set[key] = ctl[name];
+    } else if (ctl[name] !== null) {
+      ctl[name] += Math.sign(.5 - ctl[name]) * Math.min(Math.abs(.5 - ctl[name]), 0.8 * dt);
+      if (Math.abs(ctl[name] - .5) < 0.01) { ctl[name] = null; clear.push(key); } else set[key] = ctl[name];
+    }
+  };
+  spring("pitch", "motion/pitch", "arrowup", "arrowdown"); spring("roll", "motion/roll", "arrowright", "arrowleft");
+  if (Object.keys(set).length || clear.length) sendCtl({ set, clear });
+}
+const HELP = [
+  "THE WHOLE KEYBOARD IS THE INSTRUMENT         (Tab hides this)",
+  "1 2 3 4 5 6 7 8 9 0     the video's own sound, played as samples up the scale",
+  "Q W E R T Y U I O P     synth notes up the scale",
+  "A S D F G H J K L ;     add to the beat (tap again to remove): kick snare clap hat open-hat rim low-tom high-tom cowbell crash     ESC clears them",
+  "Z / X   octave down / up      C / V   key down / up      N   scale (minor pent, major, dorian...)      B / SPACE   beat off / on",
+  "M / ,   bend notes down / up (hold)      .  echo throw (hold)      /  reverb flood (hold)",
+  "SPACE   beat off / on (the unz)      \\  DROP (crash + kick + party for 2 bars)      '  skip / stutter the video now",
+  "ENTER   mood step: water > half > party      BACKSPACE  let your body decide mood      [ ]  tempo",
+  "ARROWS  head: up/down loudness, left/right pan      PAGE UP / DOWN  picture earlier / later (sync)",
+  "-  =  effects weaker / stronger      F11  full screen"];
+const KEYS = {
+  Digit1: ["samp", 0], Digit2: ["samp", 1], Digit3: ["samp", 2], Digit4: ["samp", 3], Digit5: ["samp", 4], Digit6: ["samp", 5], Digit7: ["samp", 6], Digit8: ["samp", 7], Digit9: ["samp", 8], Digit0: ["samp", 9],
+  KeyQ: ["note", 0], KeyW: ["note", 1], KeyE: ["note", 2], KeyR: ["note", 3], KeyT: ["note", 4], KeyY: ["note", 5], KeyU: ["note", 6], KeyI: ["note", 7], KeyO: ["note", 8], KeyP: ["note", 9],
+  KeyA: ["drum", 0], KeyS: ["drum", 1], KeyD: ["drum", 2], KeyF: ["drum", 3], KeyG: ["drum", 4], KeyH: ["drum", 5], KeyJ: ["drum", 6], KeyK: ["drum", 7], KeyL: ["drum", 8], Semicolon: ["drum", 9],
+  KeyZ: ["oct", -1], KeyX: ["oct", 1], KeyC: ["root", -1], KeyV: ["root", 1], KeyB: ["scale", -1], KeyN: ["scale", 1],
+  Escape: ["layers_clear", 1], Space: ["beat", 1], KeyB: ["beat", 1], Backslash: ["drop", 1], Quote: ["stutter", 1], Enter: ["mood", 1], Backspace: ["party_auto", 1],
+  BracketLeft: ["tempo", -4], BracketRight: ["tempo", 4], PageUp: ["avsync", -0.03], PageDown: ["avsync", 0.03] };
+const HOLDS = { KeyM: ["bendkey", -1], Comma: ["bendkey", 1], Period: ["throw", 1], Slash: ["flood", 1] };     // released = back to 0
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase(), c = e.code;
+  if (k.startsWith("arrow") || c === "Space" || c === "Tab" || c === "Slash" || c === "Quote") e.preventDefault();
+  if (e.repeat) return;
+  if (k.startsWith("arrow")) { held.add(k); return; }
+  if (KEYS[c]) { sendCtl({ cmd: { [KEYS[c][0]]: KEYS[c][1] } }); if (KEYS[c][0] === "note") grant((KEYS[c][1] * 2 + 1) % GROUPS, 0.9); }
+  else if (HOLDS[c]) sendCtl({ cmd: { [HOLDS[c][0]]: HOLDS[c][1] } });
+  else if (c === "Tab") showHelp = !showHelp;
+  else if (c === "Minus") fxScale = Math.max(0, fxScale / 1.4);
+  else if (c === "Equal") fxScale = Math.min(1, Math.max(0.02, fxScale) * 1.4);
+});
+addEventListener("keyup", (e) => {
+  held.delete(e.key.toLowerCase());
+  if (HOLDS[e.code]) sendCtl({ cmd: { [HOLDS[e.code][0]]: 0 } });
+});
+addEventListener("blur", () => { held.clear(); sendCtl({ cmd: { bendkey: 0, throw: 0, flood: 0 } }); });
+function drawHelp() {
+  cx.setTransform(DPR, 0, 0, DPR, 0, 0); cx.clearRect(0, 0, W, H);
+  if (!showHelp) return;
+  const u = H / 720; cx.setTransform(DPR * u, 0, 0, DPR * u, 0, 0);
+  cx.font = "12px ui-monospace, Consolas, monospace";
+  cx.fillStyle = "rgba(0,0,0,.7)"; cx.fillRect(20, 480, 700, 210);
+  cx.fillStyle = "#fff"; HELP.forEach((t, i) => cx.fillText(t, 30, 502 + i * 19));
+}
+
+// ---------------------------------------------------------------- a real MIDI keyboard: C3 and up play those pitches, the ten keys from C2 are drum layers
+if (Q.has("webmidi") && navigator.requestMIDIAccess) navigator.requestMIDIAccess()      // off by default: midi_to_osc.py already owns the keyboard, and two programs opening it crashed the MIDI driver
+  .then((acc) => {
+  const hook = (inp) => { inp.onmidimessage = (e) => {
+    const [st, n, v] = e.data, type = st & 0xf0;
+    if (type === 0x90 && v > 0) sendCtl({ cmd: { midi: n + (v / 128) * 0.99 } });
+    else if (type === 0xb0 && n === 64 && v > 0) sendCtl({ cmd: { stutter: 1 } });          // sustain pedal = skip
+    else if (type === 0xb0 && n === 1) sendCtl({ cmd: { bendkey: (v - 64) / 64 } });         // mod wheel bends
+    else if (type === 0xe0) sendCtl({ cmd: { bendkey: ((v - 64) / 64) * 2 } });               // pitch wheel
+  }; plog({ midi: inp.name }); };
+  acc.inputs.forEach(hook); acc.onstatechange = () => acc.inputs.forEach(hook);
+}).catch((e) => plog({ midi_error: String(e) }));
+
+if (Q.has("eco_demo")) setInterval(() => grant((Math.random() * GROUPS) | 0, 0.9), 1300);            // ?eco_demo=1: hands out resource on its own, to check the look
+// ---------------------------------------------------------------- loop
+let frames = 0;
+function frame() {
+  const t = performance.now() / 1000, dt = Math.min(.05, t - lastT); lastT = t;
+  frames++;
+  try { stepKeys(dt); stepMood(t, dt); stepParticles(t, dt); drawPost(t); drawHelp(); frameErrors = 0; }
+  catch (e) { plog({ frame_error: String(e && e.stack || e).slice(0, 300) }); if (++frameErrors > 120) location.reload(); }      // one bad frame must never stop the show
+  requestAnimationFrame(frame);
+}
+let frameErrors = 0;
+document.addEventListener("webglcontextlost", (e) => { e.preventDefault(); plog({ gl: "context lost, reloading" }); setTimeout(() => location.reload(), 500); }, true);
+requestAnimationFrame(frame);
+
+// ---------------------------------------------------------------- watchdog and log: kick a stalled video, report problems to the server (page.log)
+function plog(o) { try { fetch("/log", { method: "POST", body: JSON.stringify({ t: new Date().toISOString(), ...o }) }); } catch (e) {} }
+addEventListener("error", (e) => plog({ error: String(e.message), line: e.lineno }));
+addEventListener("unhandledrejection", (e) => plog({ rejection: String(e.reason) }));
+let wdCT = -1, wdAt = performance.now(), lastFrames = 0;
+setInterval(() => {
+  const v = vids[cur];
+  if (v.src && !v.ended) {
+    if (v.paused) v.play().catch(() => {});
+    if (v.currentTime === wdCT && performance.now() - wdAt > 3000 && !v.paused) {
+      plog({ stall: v.src.split("/").pop(), ready: v.readyState }); const t = v.currentTime; v.load(); v.currentTime = t; v.play().catch(() => {}); wdAt = performance.now();
+    }
+    if (v.currentTime !== wdCT) { wdCT = v.currentTime; wdAt = performance.now(); }
+  }
+}, 1000);
+setInterval(() => { const fps = (frames - lastFrames) / 10; lastFrames = frames; plog({ drift_ms: Math.round(driftMs), drift_max_ms: Math.round(driftMax), cut_max_ms: Math.round(swapMax), fps: +fps.toFixed(1), clip: vids[cur].src.split("/").pop(), ready: vids[cur].readyState }); driftMax = 0; swapMax = 0; }, 10000);
+window.__S = S;
+</script>

@@ -1,0 +1,4 @@
+numpy>=1.26
+pylsl>=1.16
+pyserial>=3.5
+websockets>=12,<16

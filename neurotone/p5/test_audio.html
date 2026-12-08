@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><script src="music.js"></script><script src="audio.js"></script></head><body><script>
+window.__done = (async () => {
+  const sr = 44100, secs = 8;
+  const ctx = new OfflineAudioContext(2, sr * secs, sr);
+  const engine = new PadEngine();
+  await engine.init(ctx);
+  const M = NeuroMusic;
+  const chordA = M.buildChord(0, "major", 0, false, 2), chordB = M.buildChord(0, "major", 4, false, 2);
+  engine.setParams(M.soundParams({alpha:.5,beta:.5,headPitch:.5,headRoll:.5,motion:0,gyro:0,bpm:70,eegInfluence:.5,bodyInfluence:.5}));
+  engine.setChord(chordA.midi); engine.setPlaying(true);
+  ctx.suspend(4).then(() => { engine.setChord(chordB.midi); ctx.resume(); });
+  ctx.suspend(6).then(() => { engine.setParams(M.soundParams({alpha:1,beta:1,headPitch:1,headRoll:1,motion:.5,gyro:.5,bpm:90,eegInfluence:1,bodyInfluence:1})); ctx.resume(); });
+  const buf = await ctx.startRendering();
+  const L = buf.getChannelData(0), R = buf.getChannelData(1);
+  const rms = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += L[i]*L[i]; return Math.sqrt(s / (b - a)); };
+  const maxStep = (a, b) => { let m = 0; for (let i = a + 1; i < b; i++) m = Math.max(m, Math.abs(L[i] - L[i-1])); return m; };
+  const at = (t) => Math.floor(t * sr);
+  let peak = 0; for (const v of L) peak = Math.max(peak, Math.abs(v));
+  let nan = false; for (const v of L) if (!Number.isFinite(v)) nan = true;
+  // Mean level of left vs right shows the pan move after 6 s.
+  const side = (a, b) => { let l = 0, r = 0; for (let i = a; i < b; i++) { l += Math.abs(L[i]); r += Math.abs(R[i]); } return (r / l).toFixed(2); };
+  return ({
+    peak: +peak.toFixed(3), nan,
+    rmsBeforeStart: +rms(at(0), at(0.02)).toFixed(5), rms1s: +rms(at(0.8), at(1.0)).toFixed(4), rms3s: +rms(at(3), at(3.5)).toFixed(4),
+    rmsCross4_5: +rms(at(4.5), at(5)).toFixed(4), rms5_5: +rms(at(5.5), at(6)).toFixed(4),
+    stepSteady: +maxStep(at(3), at(3.9)).toFixed(4), stepAtChange: +maxStep(at(3.95), at(4.3)).toFixed(4),
+    rightOverLeftBefore: side(at(5), at(5.9)), rightOverLeftAfter: side(at(7.5), at(8) - 1)
+  });
+})().catch(e => ({error: String(e.stack)}));
+</script></body></html>
