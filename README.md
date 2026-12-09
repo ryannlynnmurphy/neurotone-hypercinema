@@ -62,7 +62,7 @@ stop with `bash launch.sh stop`.
 
 ### linux
 ```
-sudo apt install python3 python3-venv libportaudio2 portaudio19-dev libasound2-dev libjack-dev
+sudo apt install python3 python3-venv python3-dev build-essential libportaudio2 portaudio19-dev libasound2-dev libjack-dev
 bash mac-linux/install.sh
 bash launch.sh sim
 ```

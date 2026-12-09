@@ -60,8 +60,15 @@ def main():
     except OSError:
         pass
     print("Waiting for a MIDI keyboard. Ctrl+C stops.", flush=True)
+    warned = False
     while True:
-        name = find(a.device)
+        try:
+            name = find(a.device)
+        except Exception as e:                       # no MIDI system at all (e.g. a headless linux box or VM): keep waiting, do not crash
+            if not warned:
+                print("MIDI is not available on this machine (%s). Waiting; the piece runs without it." % e, flush=True)
+                warned = True
+            name = None
         if not name:
             out.send("/midi/connected", 0)
             time.sleep(1.0)

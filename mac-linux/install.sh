@@ -7,7 +7,7 @@ command -v python3 >/dev/null || { echo "python 3 is missing. mac: brew install 
 if [ "$(uname)" = "Darwin" ]; then
   command -v brew >/dev/null && brew list portaudio >/dev/null 2>&1 || echo "tip: brew install portaudio   (needed for sound)"
 else
-  echo "linux: if sound or midi fail to install, run: sudo apt install libportaudio2 portaudio19-dev libasound2-dev libjack-dev"
+  echo "linux: if sound or midi fail to install, run: sudo apt install python3-dev build-essential libportaudio2 portaudio19-dev libasound2-dev libjack-dev"
 fi
 python3 -m venv .venv
 . .venv/bin/activate
