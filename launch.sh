@@ -2,7 +2,7 @@
 # neurotone: start everything on macos / linux.
 #   ./launch.sh sim     fake sensor data, nothing plugged in (start here)
 #   ./launch.sh         real hardware (muse via muselsl, arduino, midi keyboard)
-#   ./launch.sh stop    stop everything
+#   bash launch.sh stop    stop everything
 cd "$(dirname "$0")"
 [ -f .venv/bin/activate ] && . .venv/bin/activate
 PY=python3; command -v python >/dev/null && PY=python

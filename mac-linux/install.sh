@@ -15,5 +15,5 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip install muselsl || echo "muselsl did not install; you can still run with fake sensor data (./launch.sh sim)"
 echo
-echo "done. start it with:   ./launch.sh sim      (fake sensors, nothing plugged in)"
-echo "                       ./launch.sh          (real muse + arduino + midi keyboard)"
+echo "done. start it with:   bash launch.sh sim      (fake sensors, nothing plugged in)"
+echo "                       bash launch.sh        (real muse + arduino + midi keyboard)"

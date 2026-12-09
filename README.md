@@ -4,8 +4,6 @@ a video instrument you play with your body.
 
 a muse 2 headband, a home-built arduino controller and a midi keyboard drive a synth and a screen of found video. the picture and the sound are the same material: every clip is both what you see and a sample the synth plays.
 
-made by ryann lynn murphy for physical computing (pcomp) and hypercinema, nyu itp, fall 2026.
-
 **hear it right now, no setup:** [`audio_demo/neurotone-demo.wav`](audio_demo/neurotone-demo.wav) (90 seconds of the synth alone, driven by slowly moving fake sensor data. no clips, no live playing).
 
 ---
@@ -13,11 +11,11 @@ made by ryann lynn murphy for physical computing (pcomp) and hypercinema, nyu it
 ## contents
 
 1. [what it is](#what-it-is)
-2. [run it in five minutes](#run-it-in-five-minutes)
+2. [maybe some places to start?](#maybe-some-places-to-start)
 3. [how the pcomp assignment is built](#how-the-pcomp-assignment-is-built)
 4. [how touchdesigner was used](#how-touchdesigner-was-used)
 5. [how it works](#how-it-works)
-6. [everything you can iterate on](#everything-you-can-iterate-on)
+6. [what is open](#what-is-open)
 7. [the footage](#the-footage)
 8. [what is verified and what is not](#what-is-verified-and-what-is-not)
 9. [map of the repo](#map-of-the-repo)
@@ -37,38 +35,43 @@ the full written project documentation (concept, the arduino sketch line by line
 
 ---
 
-## run it in five minutes
+## maybe some places to start?
 
-you do not need the hardware. every start command has a **sim** mode that sends fake sensor data, so the whole piece runs on a laptop with nothing plugged in.
+**download the whole project (one zip, works on every system, clips included, about 740 mb):**
 
-the clips are already in this repo (`hypercinema_ready/`, about 740 mb). clone it, or use the green **code** button, then **download zip**.
+### [download for windows](https://github.com/ryannlynnmurphy/neurotone-hypercinema/archive/refs/heads/main.zip) &nbsp;·&nbsp; [download for macos](https://github.com/ryannlynnmurphy/neurotone-hypercinema/archive/refs/heads/main.zip) &nbsp;·&nbsp; [download for linux](https://github.com/ryannlynnmurphy/neurotone-hypercinema/archive/refs/heads/main.zip)
+
+(all three links are the same zip. unzip it, then follow your system below.) or clone it: `git clone https://github.com/ryannlynnmurphy/neurotone-hypercinema.git`
+
+you do not need the hardware. every start command has a **sim** mode that sends fake sensor data, so the whole piece runs on a laptop with nothing plugged in. [`audio_demo/neurotone-demo.wav`](audio_demo/neurotone-demo.wav) is a quick listen first.
 
 ### windows
 ```
 py -m pip install -r requirements.txt
 "Launch NeuroTone.cmd" sim
 ```
-double-click `Launch NeuroTone.cmd` (without `sim`) for the real hardware. stop with `Stop NeuroTone.cmd`. you need python 3.10+ and chrome.
+or double-click `Launch NeuroTone.cmd` (without `sim`) for the real hardware. stop with `Stop NeuroTone.cmd`. needs python 3.10+ and chrome.
 
 ### macos
 ```
+brew install python portaudio
 bash mac-linux/install.sh
-./launch.sh sim
+bash launch.sh sim
 ```
-`brew install python portaudio` first if you do not have them. stop with `./launch.sh stop`.
+stop with `bash launch.sh stop`.
 
 ### linux
 ```
 sudo apt install python3 python3-venv libportaudio2 portaudio19-dev libasound2-dev libjack-dev
 bash mac-linux/install.sh
-./launch.sh sim
+bash launch.sh sim
 ```
 
 after about 20 seconds two chrome windows open: the video and the data page. if they do not, open <http://localhost:8780> and <http://localhost:8780/data.html> yourself. press **tab** in the video window for the full keyboard map (the computer keyboard is a playable instrument: `1`-`0` play the video's sound as samples, `q`-`p` play notes, space turns the house beat on and off).
 
-**headphones or speakers must be the system default output before you launch.**
+headphones or speakers need to be the system default output before launching.
 
-with the real hardware: see [`DOCUMENTATION.md`](DOCUMENTATION.md) section 7. the muse needs bluemuse on windows. on mac and linux `launch.sh` starts `muselsl stream` for you (installed by `install.sh`).
+with the real hardware: see [`DOCUMENTATION.md`](DOCUMENTATION.md) section 7. the muse needs bluemuse on windows; on mac and linux `launch.sh` starts `muselsl stream` (installed by `install.sh`).
 
 ---
 
@@ -96,25 +99,14 @@ wiring (arduino): pot 1 centre pin to a0, pot 2 centre pin to a1, outer pins of 
 
 ## how touchdesigner was used
 
-touchdesigner was the first place the visuals were built, and a separate touchdesigner version exists for the hypercinema class. **the final pcomp piece does not run in touchdesigner**; it runs in python and chrome (see the end of this section for why). in the touchdesigner version, td is the **visual receiver**. it never touches the sensors itself.
+touchdesigner is where the visuals started. **the finished piece does not run in it**; it runs in python and chrome. but the same data that drives the browser version can drive touchdesigner, and the repo keeps the touchdesigner files so anyone can build on them.
 
-1. **sensors to osc, outside touchdesigner.** python (`muse_to_td.py`) reads the muse and arduino through the bridge and re-sends every value as osc messages to udp port **7000**. touchdesigner has no muse or arduino support of its own, so this step is what makes the headband usable in td at all. run it with `--simulate` for fake data.
-2. **one osc in chop.** [`touchdesigner/final.toe`](touchdesigner/final.toe) has a single **osc in chop (`oscin1`, port 7000)**. each osc address becomes one named channel, for example `neuro/eeg/alpha`, `neuro/controller/pot1`, `midi/last_note`. a select chop (`all_of_muse_arduino_`) pulls them all together. every other part of the patch reads those channels.
-3. **a video file in.** `moviefilein1` plays a clip. it points at a path on ryann's laptop, so change it to one of the files in `hypercinema_ready/video_full/`.
-4. **the builder script.** [`touchdesigner/build_neurotone.py`](touchdesigner/build_neurotone.py) builds a complete generative network inside td from scratch. paste this into the textport (alt+t):
-   ```
-   exec(open(r'<path to this repo>\touchdesigner\build_neurotone.py').read())
-   ```
-   it creates `/project1/neurotone` containing:
-   - **osc in chop** on port 7000
-   - **script chop `particles`**: a numpy particle system (3000 particles) driven by alpha, beta, theta and delta, head tilt, pulse and raw eeg
-   - **geometry comp** that instances a small sphere once per particle (position, size and colour come from the script chop's channels), rendered by a **render top** with a camera
-   - **feedback top + transform + level** loop for trails, **blur + level + composite (add)** for glow. two custom parameters on the container, `Trails` and `Glow`, control them
-   - **select / trail / chop to top** that draws the four raw eeg electrodes (tp9, af7, af8, tp10) as a live scope
-   - **a synth made of td audio chops:** a script chop turns the data into chord frequencies, 8 audio oscillator chops (triangle and sine) are mixed, run through an audio filter chop (low-pass, cutoff from the data), a math chop for gain, and an **audio device out chop**
-5. **to hear the music inside touchdesigner:** after building, open `/project1/neurotone`, and raise the **`Master`** parameter above 0. it starts at 0 so nothing blasts out when you open it. the td synth is a simpler cousin of the python synth, not an exact copy.
+- python reads the muse and arduino and sends every value as osc on udp port 7000. touchdesigner has no muse or arduino support of its own, so this step is what makes the headband usable there.
+- `touchdesigner/final.toe` is the newest patch: an osc in chop that turns each signal into a named channel, and a video file in. it only receives.
+- `touchdesigner/build_neurotone.py` builds a whole particle, glow and synth network from one paste into the textport. raise `Master` to hear it.
+- the other two `.toe` files are older versions, kept for history.
 
-why the final piece runs in a browser: touchdesigner non-commercial caps images at 1280x720, and the osc link between the machines kept dropping during class. the browser version (`web/index.html`, webgl) draws at the screen's real resolution and plays the video itself. both versions listen to the same osc data, which is why swapping between them is easy. `touchdesigner/old_*.toe` are earlier states, kept for reference.
+**which file is which, how to open each one, and why there are several: [`touchdesigner/README.md`](touchdesigner/README.md).**
 
 ---
 
@@ -146,24 +138,25 @@ what each input does:
 
 ---
 
-## everything you can iterate on
+## what is open
 
-easy, no code:
-- remove a clip: set `"skip": true` on it in `hypercinema_ready/manifest.json`
-- swap in your own footage: drop clips in `hypercinema_ready/video_full/` and list them in the manifest (`prep_videos.py` does the cropping to 1080p)
-- change the scale, key or tempo while playing: `n` scale, `c` `v` key, `[` `]` tempo (press tab in the video window for all keys)
+nothing here is finished or fixed. this is where the pieces live, in case any of it is useful.
 
-small code:
-- **mappings:** which sensor drives which sound or visual (`neurotone_synth.py`, the `Params` and render sections; `web/index.html`)
-- **lean direction feels reversed:** flip `PITCH_SIGN` / `ROLL_SIGN` in `neurotone/bridge/bridge.py`
-- **the particle economy:** how heavy-tailed resource is, how fast light drains (about 7 seconds), the palette (`web/index.html`)
-- **touchdesigner:** wire any `oscin1` channel into your own network. a good first experiment is `neuro/eeg/alpha` into a noise top's amplitude
+**the footage.** the pool is a list in `hypercinema_ready/manifest.json`. each clip can carry `"skip": true`. clips live in `hypercinema_ready/video_full/`, and `prep_videos.py` is what turned the originals into 1080p.
 
-open problems (not done yet):
+**the mappings.** which sensor moves which sound or picture is decided in `neurotone_synth.py` (the `Params` and render sections) and `web/index.html`. the lean directions of the muse were never confirmed on a real head, so `PITCH_SIGN` and `ROLL_SIGN` in `neurotone/bridge/bridge.py` may be backwards.
+
+**the particle economy.** how unevenly resource is spread, how fast given light drains (about 7 seconds), and the palette are all in `web/index.html`.
+
+**while it is running.** scale, key and tempo move from the keyboard (`n`, `c` `v`, `[` `]`). `tab` in the video window shows every key.
+
+**touchdesigner.** `oscin1` carries every channel on port 7000, so any of them can go anywhere in a network.
+
+**things that are not done:**
 - the camera does not pan or push in toward the spotlight; only the light follows the rich particles
 - the speech transcripts are machine-made and rough on old footage
 - the visuals could be more artistic
-- the td builder script has never been run on a second machine (see below)
+- the td builder script has never run on a second machine (see below)
 
 ---
 

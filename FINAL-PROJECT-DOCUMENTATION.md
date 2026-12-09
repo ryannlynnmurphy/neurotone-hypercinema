@@ -1,6 +1,6 @@
 # NeuroTone: final project documentation
 
-*Ryann Lynn Murphy, Physical Computing, NYU ITP, fall 2026. This is the written documentation handed in with the project. The shorter technical guide is [`DOCUMENTATION.md`](DOCUMENTATION.md) and the quick start is the [README](README.md). Photos referred to below are still to be added to `docs/images/`.*
+*This is the written documentation handed in with the project. The shorter technical guide is [`DOCUMENTATION.md`](DOCUMENTATION.md) and the quick start is the [README](README.md). Photos referred to below are still to be added to `docs/images/`.*
 
 ## What it is
 
