@@ -7,8 +7,6 @@ __pycache__/
 logs/
 .chrome-profile/
 hypercinema/
-hypercinema_ready/*
-!hypercinema_ready/README.txt
 build/
 dist/
 recordings/

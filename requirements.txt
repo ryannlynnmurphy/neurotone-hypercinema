@@ -1,0 +1,10 @@
+numpy>=1.26
+scipy
+pyserial>=3.5
+mido
+python-rtmidi
+websockets>=12,<16
+python-osc
+sounddevice
+pylsl>=1.16
+opencv-python

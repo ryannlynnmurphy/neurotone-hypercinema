@@ -36,7 +36,9 @@ STATUS = LOGS / "status.json"
 PY = Path(sys.executable)
 if PY.name.lower() == "pythonw.exe":                       # children want a real python.exe (we hide them ourselves)
     PY = PY.with_name("python.exe")
-NOWIN = 0x08000000                                           # CREATE_NO_WINDOW
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+NOWIN = 0x08000000 if IS_WIN else 0                          # CREATE_NO_WINDOW (Windows only)
 MATCH = r"neurotone_synth|cinema_server|muse_to_td|neurotone.bridge|bridge\.py|midi_to_osc|neurotone_run|chrome-profile"
 _log_file = None
 
@@ -57,6 +59,18 @@ def log(msg: str) -> None:
 def kill_matching(skip_pid: int | None = None) -> None:
     me = skip_pid or os.getpid()
     parent = os.getppid()
+    if not IS_WIN:                                           # macOS / Linux: find leftovers with ps and stop them
+        import re, signal
+        pat = re.compile(MATCH)
+        out = subprocess.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            pid_s, _, cmd = line.strip().partition(" ")
+            if pid_s.isdigit() and int(pid_s) not in (me, parent) and pat.search(cmd):
+                try:
+                    os.kill(int(pid_s), signal.SIGTERM)
+                except Exception:
+                    pass
+        return
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '%s' -and $_.ProcessId -ne %d -and $_.ProcessId -ne %d -and $_.Name -ne 'powershell.exe' } "
           "| ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % (MATCH, me, parent))
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], creationflags=NOWIN, capture_output=True, timeout=60)
@@ -148,11 +162,13 @@ class Child:
 
 
 def find_chrome() -> str | None:
-    for p in (r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    for p in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
+              "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+              r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
               os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")):
         if os.path.exists(p):
             return p
-    return shutil.which("chrome")
+    return shutil.which("google-chrome") or shutil.which("google-chrome-stable") or shutil.which("chromium") or shutil.which("chromium-browser") or shutil.which("chrome")
 
 
 def open_windows(chrome: str | None) -> None:
@@ -238,7 +254,7 @@ def main() -> int:
     midi = Child("midi_to_osc", ["midi_to_osc.py"])
     synth = Child("neurotone_synth", ["neurotone_synth.py"])
     children = [bridge, server, sender, midi, synth]
-    if not a.sim:
+    if not a.sim and IS_WIN:
         try:
             os.startfile("bluemuse://start?startall")           # BlueMuse starts streaming as soon as it sees the Muse
         except Exception as e:
@@ -296,7 +312,7 @@ def main() -> int:
                 if st:
                     extra = {"arduino": bool(st["serial"]["connected"]), "arduino_port": st["serial"]["port"], "muse_eeg": bool(st["eeg"]["connected"]),
                              "eeg_status": st["eeg"]["status"]}
-                    if not a.sim and not st["eeg"]["connected"] and now - last_muse_kick > 60:      # headband not streaming (or BlueMuse itself crashed): start it again
+                    if IS_WIN and not a.sim and not st["eeg"]["connected"] and now - last_muse_kick > 60:      # headband not streaming (or BlueMuse itself crashed): start it again
                         last_muse_kick = now
                         try:
                             os.startfile("bluemuse://start?startall")
