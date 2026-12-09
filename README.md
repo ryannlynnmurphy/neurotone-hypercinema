@@ -37,7 +37,7 @@ the full written project documentation (concept, the arduino sketch line by line
 
 ## maybe some places to start?
 
-**download the whole project (one zip, works on every system, clips included, about 740 mb):**
+**download the whole project (one zip, works on every system, clips included, about 700 mb):**
 
 ### [download for windows](https://github.com/ryannlynnmurphy/neurotone-hypercinema/archive/refs/heads/main.zip) &nbsp;·&nbsp; [download for macos](https://github.com/ryannlynnmurphy/neurotone-hypercinema/archive/refs/heads/main.zip) &nbsp;·&nbsp; [download for linux](https://github.com/ryannlynnmurphy/neurotone-hypercinema/archive/refs/heads/main.zip)
 
