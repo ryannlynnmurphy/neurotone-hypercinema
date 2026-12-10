@@ -2,6 +2,8 @@
 
 a video instrument you play with your body.
 
+> **for the hypercinema / interactive narrative assignment: start at [`SUBMISSION.md`](SUBMISSION.md).** it answers the prompt in order (narrative objects, audience path, workflow documentation, photo and video, the final installation) and links to every file.
+
 a muse 2 headband, a home-built arduino controller and a midi keyboard drive a synth and a screen of found video. the picture and the sound are the same material: every clip is both what you see and a sample the synth plays.
 
 **hear it right now, no setup:** [`audio_demo/neurotone-demo.wav`](audio_demo/neurotone-demo.wav) (90 seconds of the synth alone, driven by slowly moving fake sensor data. no clips, no live playing).
