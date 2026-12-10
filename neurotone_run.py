@@ -227,6 +227,7 @@ def main() -> int:
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--stop", action="store_true")
     ap.add_argument("--no-windows", action="store_true", help="do not open Chrome windows")
+    ap.add_argument("--no-clips", action="store_true", help="instrument only: no video clips, so no clip audio or samples")
     a = ap.parse_args()
     LOGS.mkdir(exist_ok=True)
     if a.status:
@@ -252,7 +253,7 @@ def main() -> int:
     server = Child("cinema_server", ["cinema_server.py"], ready_port=8780)
     sender = Child("muse_to_td", ["muse_to_td.py", *sim_arg])
     midi = Child("midi_to_osc", ["midi_to_osc.py"])
-    synth = Child("neurotone_synth", ["neurotone_synth.py"])
+    synth = Child("neurotone_synth", ["neurotone_synth.py", *(["--no-cinema"] if a.no_clips else [])])
     children = [bridge, server, sender, midi, synth]
     if not a.sim and IS_WIN:
         try:

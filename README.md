@@ -78,12 +78,12 @@ with the real hardware: see [`DOCUMENTATION.md`](DOCUMENTATION.md) section 7. th
 
 ## the installation
 
-the final presentation runs as two pieces on one windows laptop, with no video picture on screen:
+the final presentation runs as two pieces on one windows laptop, with no video picture and no clip audio (`--no-clips`):
 
-- **the instrument**: neurotone. sound, house beat, voice samples, muse eeg, arduino knobs and the midi keyboard. unchanged.
+- **the instrument**: neurotone. synth, house beat, muse eeg, arduino knobs and the midi keyboard. the pcomp clips and their audio are left out. head tilt pans the sound only slightly (`PAN_DEPTH` in `neurotone_synth.py`) so both speakers always play.
 - **the picture**: *neural continuum*, a particle visual made by grace (`NeuralContinuum_SingleScreen/`). it listens for osc on udp 7003, and `forward_osc.py` feeds it neurotone's live alpha, beta, theta, delta, heartbeat and head roll.
 
-**start:** double-click `Launch Installation.cmd`. it starts the instrument with no windows, starts the visual and the forwarder, and opens the particles fullscreen. `Launch Installation.cmd sim` runs it on fake data with nothing plugged in. **stop:** `Stop Installation.cmd`. press H in the page to hide its controls, alt+f4 to close it.
+**start:** double-click `Launch Installation.cmd`. it starts the instrument with no windows, starts the visual and the forwarder, and opens the particles fullscreen on the second display (the tv) if there is one. `Launch Installation.cmd sim` runs it on fake data with nothing plugged in. **stop:** `Stop Installation.cmd`. press H in the page to hide its controls, alt+f4 to close it.
 
 with no video window the computer keyboard no longer plays notes (that page handled them). the midi keyboard, the arduino and the muse still do. on the lpk25 the synth plays pitches from midi note 48 up, so press octave up if nothing sounds.
 

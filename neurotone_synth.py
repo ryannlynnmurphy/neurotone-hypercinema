@@ -32,7 +32,8 @@ import time
 import numpy as np
 from scipy.signal import lfilter
 
-SR = 44100
+SR = 44100
+PAN_DEPTH = 0.2        # how far head tilt can pan the sound (0 = never, 1 = hard left/right). Kept small so both speakers always play.
 BLOCK = 512                      # every delay line below is at least this long
 SCALE = [0, 3, 5, 7, 10]   # minor pentatonic
 SCALES = [("minor pentatonic", [0, 3, 5, 7, 10]), ("major pentatonic", [0, 2, 4, 7, 9]), ("suspended pentatonic", [0, 2, 5, 7, 10]),
@@ -559,7 +560,7 @@ class Synth:
         level = 1 + 1.0 * ramp if x >= 0 else 1 - 0.75 * ramp
         level = self.s("lvl", min(2.2, level), .08)
         # --- head tilt pans (original: +/-0.8)
-        pan = self.s("pan", (P.get("neuro/motion/roll") - 0.5) * 2 * 0.8, .08)
+        pan = self.s("pan", (P.get("neuro/motion/roll") - 0.5) * 2 * PAN_DEPTH, .08)
         ang = (pan + 1) * math.pi / 4
         gl, gr = math.cos(ang) * math.sqrt(2), math.sin(ang) * math.sqrt(2)     # equal power, 1.0 at centre
 
