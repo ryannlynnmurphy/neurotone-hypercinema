@@ -32,7 +32,7 @@ import time
 import numpy as np
 from scipy.signal import lfilter
 
-SR = 44100
+SR = 44100
 PAN_DEPTH = 0.2        # how far head tilt can pan the sound (0 = never, 1 = hard left/right). Kept small so both speakers always play.
 BLOCK = 512                      # every delay line below is at least this long
 SCALE = [0, 3, 5, 7, 10]   # minor pentatonic
