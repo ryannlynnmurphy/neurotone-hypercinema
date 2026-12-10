@@ -10,3 +10,5 @@ hypercinema/
 build/
 dist/
 recordings/
+
+.chrome-profile-visual/

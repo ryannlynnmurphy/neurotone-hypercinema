@@ -1,0 +1,13 @@
+Live OSC update validation
+- Reviewed exact NeuroTone source snapshot schema and muse_to_td.py OSC addresses from local repository archive (commit fdc019e38006dbb5c627039b2fa19e71ffc37a2e).
+- OSC bundle address/value encode/decode test passed with synthetic NeuroTone snapshot.
+- Original particle physics and heartbeat tests passed, including new live-disconnect/no-fake-beat assertions.
+- Python source compilation passed.
+- End-to-end mocked socket integration test supplied but could not run in this restricted execution environment (local socket bind denied).
+- Live Muse headset and audio synchronization have not been tested; original NeuroTone WebSocket was not listening locally during inspection.
+
+Three-screen synchronization fix: node test_sync.mjs passed (mock ports + OSC). Original node test.mjs passed (36,000 particles). Actual Mac monitor rendering not tested.
+
+GPU edition: test_gpu.mjs passed with mock GL geometry/texture/clip validation. LINE and QUAD shaders compiled and linked with Mesa GLES3. test_sync.mjs passed, test_physics_30.mjs passed. Actual Mac Chrome GPU rendering, speed and 3 monitor hardware not tested.
+
+Single screen: test_single.mjs passed for both tilt directions, in-bounds collisions and reconstruction at 24,000 particles.

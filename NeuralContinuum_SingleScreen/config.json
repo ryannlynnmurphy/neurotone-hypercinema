@@ -1,0 +1,21 @@
+{
+  "ws": "ws://127.0.0.1:8766",
+  "rollSign": 1,
+  "rollDegrees": 45,
+  "historySeconds": 24,
+  "particleCount": 24000,
+  "quality": 0.85,
+  "screens": {
+    "center": {
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 1080
+    }
+  },
+  "gridOpacity": 0.13,
+  "waveResonance": 0.84,
+  "architecture": 0.45,
+  "radialField": 0.95,
+  "simulationBpm": 70
+}

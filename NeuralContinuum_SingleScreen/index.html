@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Neural Continuum · Single Screen</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#000;color:#d5dce7;font:12px system-ui}#visual{width:100vw;height:100vh;display:block}#panel{position:fixed;left:14px;top:14px;width:270px;max-height:calc(100vh - 28px);overflow:auto;background:rgba(8,12,18,.92);border:1px solid #3d495d;border-radius:8px;padding:14px;box-shadow:0 8px 25px #0008}h1{font-size:14px;letter-spacing:.16em;margin:0 0 4px}small{color:#9aa6b6}label{display:block;margin:10px 0 0}input[type=range]{width:100%;accent-color:#b6c9e7}select,button{background:#121a27;color:#e5eaf3;border:1px solid #3d495d;border-radius:4px;padding:6px}button{cursor:pointer}#status{white-space:pre-line;line-height:1.5;color:#a2bed4;font:11px monospace}#waiting{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#bac9dc;text-align:center}#error{color:#ffb5a4;white-space:pre-line}a{color:#b7d8ff}#output{display:flex;gap:9px;flex-wrap:wrap;margin:10px 0}#readout{font:11px monospace;color:#acbacb}
+</style></head><body>
+<canvas id="visual"></canvas><p id="waiting" hidden>Connecting to shared simulation…</p>
+<div id="panel"><h1>NEURAL CONTINUUM</h1><small>Single screen / GPU control</small><p id="status">Starting…</p>
+<label>Input <select id="mode"><option value="mouse">Mouse / manual</option><option value="auto">Auto demonstration</option><option value="live">Live OSC</option></select></label>
+<label><input id="mouse" type="checkbox"> Mouse controls gravity</label>
+<label>Gravity <span id="rollValue">0.00</span><input id="gravity" type="range" min="-1" max="1" step=".01" value="0"></label>
+<label>Alpha · Ray rotation (live) <input id="amp" type="range" min="0" max="1" step=".01" value=".57"></label>
+<label>Beta · Light intensity (live) <input id="freq" type="range" min="0" max="1" step=".01" value=".48"></label>
+<label>Theta · Radial light (live) <input id="theta" type="range" min="0" max="1" step=".01" value=".62"></label>
+<label>Delta · Architecture (live) <input id="delta" type="range" min="0" max="1" step=".01" value=".54"></label>
+<label>Heartbeat BPM <span id="bpmLabel">70</span><input id="bpm" type="range" min="45" max="120" step="1" value="70"></label>
+<label>Architecture visibility / live gain <input id="architecture" type="range" min="0" max="1" step=".01" value=".45"></label>
+<label>Radial light field / live gain <input id="field" type="range" min="0" max="1" step=".01" value=".95"></label>
+<label>Fall intensity <input id="turb" type="range" min="0" max="1" step=".01" value=".45"></label>
+<label>Gravity force <input id="force" type="range" min=".5" max="1.7" step=".01" value="1"></label>
+<label>Grid opacity <input id="grid" type="range" min="0" max=".5" step=".01" value=".13"></label>
+<label>Wave resonance <input id="wave" type="range" min=".3" max="2" step=".05" value="1"></label>
+<label>Particle count <select id="count"><option value="12000">12,000 (performance)</option><option value="18000">18,000</option><option value="24000">24,000</option><option value="36000" selected>36,000</option><option value="54000">54,000</option></select></label>
+<label><input id="invert" type="checkbox"> Reverse head roll</label>
+<label>Master preview <select id="preview"><option value="triptych">All three screens</option><option value="center">Center only</option></select></label>
+<div id="output"><a href="?view=left" target="_blank">Left</a><a href="?view=center" target="_blank">Center output</a><a href="?view=right" target="_blank">Right</a></div>
+<button id="left">Left tilt</button> <button id="right">Right tilt</button> <button id="beat">Beat</button><br><button id="neutral">Neutral</button> <button id="pause">Pause</button> <button id="full">Full</button>
+<p><small>H hide / show · F fullscreen · R neutral · Click / Space heartbeat<br>Drag the visual to tilt; release to neutral. All outputs use one shared simulation.</small></p><div id="error"></div>
+</div><script>window.addEventListener("error",e=>{document.getElementById("panel").hidden=false;document.getElementById("error").textContent=e.message||"Could not load module. Use the local HTTP server.";});window.addEventListener("unhandledrejection",e=>{document.getElementById("panel").hidden=false;document.getElementById("error").textContent=String(e.reason);});</script><script type="module" src="./main.js"></script></body></html>

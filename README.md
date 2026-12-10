@@ -10,15 +10,16 @@ a muse 2 headband, a home-built arduino controller and a midi keyboard drive a s
 
 ## contents
 
-1. [what it is](#what-it-is)
-2. [maybe some places to start?](#maybe-some-places-to-start)
-3. [how the pcomp assignment is built](#how-the-pcomp-assignment-is-built)
-4. [how touchdesigner was used](#how-touchdesigner-was-used)
-5. [how it works](#how-it-works)
-6. [what is open](#what-is-open)
-7. [the footage](#the-footage)
-8. [what is verified and what is not](#what-is-verified-and-what-is-not)
-9. [map of the repo](#map-of-the-repo)
+1. [the installation](#the-installation)
+2. [what it is](#what-it-is)
+3. [maybe some places to start?](#maybe-some-places-to-start)
+4. [how the pcomp assignment is built](#how-the-pcomp-assignment-is-built)
+5. [how touchdesigner was used](#how-touchdesigner-was-used)
+6. [how it works](#how-it-works)
+7. [what is open](#what-is-open)
+8. [the footage](#the-footage)
+9. [what is verified and what is not](#what-is-verified-and-what-is-not)
+10. [map of the repo](#map-of-the-repo)
 
 ---
 
@@ -72,6 +73,23 @@ after about 20 seconds two chrome windows open: the video and the data page. if 
 headphones or speakers need to be the system default output before launching.
 
 with the real hardware: see [`DOCUMENTATION.md`](DOCUMENTATION.md) section 7. the muse needs bluemuse on windows; on mac and linux `launch.sh` starts `muselsl stream` (installed by `install.sh`).
+
+---
+
+## the installation
+
+the final presentation runs as two pieces on one windows laptop, with no video picture on screen:
+
+- **the instrument**: neurotone. sound, house beat, voice samples, muse eeg, arduino knobs and the midi keyboard. unchanged.
+- **the picture**: *neural continuum*, a particle visual made by grace (`NeuralContinuum_SingleScreen/`). it listens for osc on udp 7003, and `forward_osc.py` feeds it neurotone's live alpha, beta, theta, delta, heartbeat and head roll.
+
+**start:** double-click `Launch Installation.cmd`. it starts the instrument with no windows, starts the visual and the forwarder, and opens the particles fullscreen. `Launch Installation.cmd sim` runs it on fake data with nothing plugged in. **stop:** `Stop Installation.cmd`. press H in the page to hide its controls, alt+f4 to close it.
+
+with no video window the computer keyboard no longer plays notes (that page handled them). the midi keyboard, the arduino and the muse still do. on the lpk25 the synth plays pitches from midi note 48 up, so press octave up if nothing sounds.
+
+**two computers:** run `py -X utf8 launch.py --listen 0.0.0.0` on the visual machine, then `py forward_osc.py --host <its ip>` on the instrument machine. use `-X utf8` on windows, or the visual's receiver crashes on a "→" character.
+
+**verified:** the whole chain (simulated data, then the real arduino, midi keyboard and muse reporting live) ran on this laptop. **not verified:** how the particles look and respond to a real head, three-screen frame rate with audio, the two-computer network path.
 
 ---
 
